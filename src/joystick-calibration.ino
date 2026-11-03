@@ -9,7 +9,8 @@
     Avoid GPIO3/4/5/18/19 on this board (onboard LEDs) and GPIO9 (BOOT button)
 
   Libraries (Library Manager): "Adafruit SSD1306", "Adafruit GFX Library"
-  Board: ESP32C3 Dev Module, Tools > USB CDC On Boot > Enabled
+  Board: ESP32C3 Dev Module. USB goes through the onboard CH340 bridge (UART0),
+         so leave USB CDC On Boot disabled.
 
   Controls (joystick click):
     long press  (>0.8 s) -> next mode: LIVE -> TRACE -> CALIBRATE -> LIVE
@@ -84,8 +85,8 @@ float readMv(int pin) {
 }
 
 void sampleStick() {
-  rx = readMv(PIN_JX);
-  ry = readMv(PIN_JY);
+  rx = readMv(PIN_JY);
+  ry = readMv(PIN_JX);
   fx += EMA_ALPHA * (rx - fx);
   fy += EMA_ALPHA * (ry - fy);
 }
