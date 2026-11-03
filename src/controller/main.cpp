@@ -3,7 +3,11 @@
 #include <Adafruit_GFX.h>
 #include <Adafruit_SSD1306.h>
 #include <Preferences.h>
+#include <WiFi.h>
+#include <esp_now.h>
+#include <esp_wifi.h>
 #include <math.h>
+#include "joystick_packet.h"
 
 // ------------------------- Pins -------------------------
 constexpr int PIN_SDA = 6;
@@ -45,6 +49,10 @@ bool  trace[2 * R + 1][2 * R + 1];
 
 char     msg[22] = "";
 uint32_t msgUntil = 0;
+
+JoystickPacket   pkt = {};
+volatile uint32_t lastAckAt = 0;  // millis() of the last packet the receiver acknowledged
+constexpr uint32_t LINK_TIMEOUT_MS = 500;
 
 // ------------------------- Helpers -------------------------
 void flash(const char *m, uint32_t ms = 1500) {
@@ -141,6 +149,7 @@ void drawHeader(const char *title, const char *hint) {
   const char *flag = nullptr;
   if (rx >= ADC_CLIP_MV || ry >= ADC_CLIP_MV) flag = "CLIP";
   else if (!cal.valid) flag = "UNCAL";
+  else if (millis() - lastAckAt > LINK_TIMEOUT_MS) flag = "NOLINK";
   if (flag) { display.setCursor(128 - 6 * strlen(flag), 0); display.print(flag); }
   display.setCursor(0, 8);
   display.print(millis() < msgUntil ? msg : hint);
@@ -249,6 +258,34 @@ void runCalibrate(bool pressed) {
   drawDot(constrain(nx, -1.f, 1.f), constrain(ny, -1.f, 1.f));
 }
 
+// ------------------------- ESP-NOW -------------------------
+// Runs in the Wi-Fi task; SUCCESS means the receiver's radio acknowledged the packet.
+void onSent(const esp_now_send_info_t *info, esp_now_send_status_t status) {
+  if (status == ESP_NOW_SEND_SUCCESS) lastAckAt = millis();
+}
+
+void initEspNow() {
+  WiFi.mode(WIFI_STA);
+  esp_wifi_set_channel(ESPNOW_CHANNEL, WIFI_SECOND_CHAN_NONE);
+  if (esp_now_init() != ESP_OK) { Serial.println("ESP-NOW init failed"); return; }
+  esp_now_register_send_cb(onSent);
+
+  esp_now_peer_info_t peer = {};
+  memcpy(peer.peer_addr, RECEIVER_MAC, 6);
+  peer.channel = ESPNOW_CHANNEL;
+  peer.ifidx   = WIFI_IF_STA;
+  peer.encrypt = false;
+  if (esp_now_add_peer(&peer) != ESP_OK) Serial.println("ESP-NOW add peer failed");
+}
+
+void sendStick(float nx, float ny) {
+  pkt.seq++;
+  pkt.nx = nx;
+  pkt.ny = ny;
+  pkt.pressed = digitalRead(PIN_BTN) == LOW;
+  esp_now_send(RECEIVER_MAC, (const uint8_t *)&pkt, sizeof pkt);
+}
+
 // ------------------------- Setup / loop -------------------------
 void setup() {
   Serial.begin(115200);
@@ -271,6 +308,7 @@ void setup() {
     cal = { fx - 1000, fx, fx + 1000, fy - 1000, fy, fy + 1000, false };
   }
   clearTrace();
+  initEspNow();
 }
 
 void loop() {
@@ -297,5 +335,6 @@ void loop() {
     float nx, ny;
     normalize(fx, fy, nx, ny, true);
     Serial.printf("%d,%d,%.3f,%.3f\n", (int)fx, (int)fy, nx, ny);
+    sendStick(nx, ny);
   }
 }
