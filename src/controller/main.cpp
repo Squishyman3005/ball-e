@@ -1,26 +1,4 @@
-/*
-  Joystick Calibration Monitor
-  ESP32-C3 (Ai-Thinker ESP-C3-12F) + SSD1306 128x64 I2C OLED (GME12864) + 5-pin joystick module
-
-  Wiring:
-    OLED VCC -> 3V3, GND -> GND, SCK -> GPIO7, SDA -> GPIO6
-    Joystick VDD -> 3V3 through 2k resistor, GND -> GND
-             VRx -> GPIO0, VRy -> GPIO1, SW -> GPIO10
-    Avoid GPIO3/4/5/18/19 on this board (onboard LEDs) and GPIO9 (BOOT button)
-
-  Libraries (Library Manager): "Adafruit SSD1306", "Adafruit GFX Library"
-  Board: ESP32C3 Dev Module. USB goes through the onboard CH340 bridge (UART0),
-         so leave USB CDC On Boot disabled.
-
-  Controls (joystick click):
-    long press  (>0.8 s) -> next mode: LIVE -> TRACE -> CALIBRATE -> LIVE
-    short press          -> action in current mode
-        LIVE:      toggle deadzone on/off
-        TRACE:     clear trace
-        CALIBRATE: advance step (1: capture center, 2: finish sweep & save)
-
-  Serial (115200): "x_mv,y_mv,nx,ny" at ~50 Hz -> works with Arduino Serial Plotter
-*/
+#include <Arduino.h>
 #include <Wire.h>
 #include <Adafruit_GFX.h>
 #include <Adafruit_SSD1306.h>
@@ -34,7 +12,6 @@ constexpr int PIN_JX  = 0;   // must be ADC1 (GPIO0-4)
 constexpr int PIN_JY  = 1;
 constexpr int PIN_BTN = 10;
 
-// ------------------------- Tuning -------------------------
 constexpr bool  INVERT_X     = false;  // flip if the dot moves the wrong way
 constexpr bool  INVERT_Y     = false;
 constexpr float DEADZONE     = 0.08f;  // radial inner deadzone (pots jitter more than hall sensors)
@@ -44,7 +21,6 @@ constexpr int   OVERSAMPLE   = 8;
 constexpr float EMA_ALPHA    = 0.35f;  // 0..1, lower = smoother but laggier
 constexpr float MIN_SPAN_MV  = 300.f;  // reject calibrations with less travel than this per side
 
-// ------------------------- Display -------------------------
 // I2C speed while drawing. 400000 = fast; change to 100000 if the screen glitches or freezes.
 constexpr uint32_t OLED_I2C_HZ = 400000;
 
@@ -53,7 +29,6 @@ Adafruit_SSD1306 display(128, 64, &Wire, -1, OLED_I2C_HZ, 100000);
 constexpr int CX = 25, CY = 40, R = 23;
 constexpr int TXT_X = 54;
 
-// ------------------------- State -------------------------
 struct Cal { float minX, ctrX, maxX, minY, ctrY, maxY; bool valid; };
 Cal cal, pending;
 Preferences prefs;
@@ -97,6 +72,8 @@ int pollButton() {
   static uint32_t changedAt = 0, downAt = 0;
   bool r = digitalRead(PIN_BTN);
   uint32_t now = millis();
+  
+  // Debouncing
   if (r != lastRead) { lastRead = r; changedAt = now; }
   if (now - changedAt > 25 && r != stable) {
     stable = r;
@@ -107,6 +84,7 @@ int pollButton() {
   return 0;
 }
 
+// normalizes from -1 to 1 with 0 at center
 float normAxis(float v, float mn, float ctr, float mx) {
   float n = (v >= ctr) ? (v - ctr) / fmaxf(mx - ctr, 1.f)
                        : (v - ctr) / fmaxf(ctr - mn, 1.f);
@@ -127,6 +105,7 @@ void normalize(float xmv, float ymv, float &nx, float &ny, bool shaped) {
   }
 }
 
+// Converts joystick output to pixels on screen circle
 void toScreen(float nx, float ny, int &px, int &py) {
   px = CX + (int)lroundf(nx * R);
   py = CY - (int)lroundf(ny * R);
@@ -135,6 +114,7 @@ void toScreen(float nx, float ny, int &px, int &py) {
 void clearTrace() { memset(trace, 0, sizeof(trace)); }
 
 // ------------------------- Persistence -------------------------
+// loads calibration from flash memory 
 void loadCal() {
   prefs.begin("joycal", true);
   cal.valid = prefs.getBool("valid", false);
@@ -145,6 +125,7 @@ void loadCal() {
   prefs.end();
 }
 
+// saves calibration to flash memory
 void saveCal(const Cal &c) {
   prefs.begin("joycal", false);
   prefs.putFloat("minX", c.minX); prefs.putFloat("ctrX", c.ctrX); prefs.putFloat("maxX", c.maxX);
