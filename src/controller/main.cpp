@@ -293,6 +293,16 @@ void setup() {
   analogReadResolution(12);
 
   Wire.begin(PIN_SDA, PIN_SCL);
+
+  // I2C scan: the SSD1306 should answer at 0x3C (some modules use 0x3D).
+  // display.begin() below doesn't check for an ACK, so this is the only way to tell if the screen is wired up.
+  int found = 0;
+  for (uint8_t addr = 1; addr < 127; addr++) {
+    Wire.beginTransmission(addr);
+    if (Wire.endTransmission() == 0) { Serial.printf("I2C device found at 0x%02X\n", addr); found++; }
+  }
+  if (!found) Serial.printf("I2C scan: no devices on SDA=%d SCL=%d - check OLED wiring/power\n", PIN_SDA, PIN_SCL);
+
   // reset=true, periphBegin=false -> keep the SDA/SCL pins set above
   if (!display.begin(SSD1306_SWITCHCAPVCC, 0x3C, true, false)) {
     Serial.println("SSD1306 init failed");
@@ -329,12 +339,20 @@ void loop() {
   }
   display.display();
 
+  static uint32_t lastSend = 0;
+  if (millis() - lastSend >= 20) {
+    lastSend = millis();
+    float nx, ny;
+    normalize(fx, fy, nx, ny, true);
+    sendStick(nx, ny);
+  }
+
   static uint32_t lastLog = 0;
-  if (millis() - lastLog >= 20) {
+  if (millis() - lastLog >= 100) {
     lastLog = millis();
     float nx, ny;
     normalize(fx, fy, nx, ny, true);
-    Serial.printf("%d,%d,%.3f,%.3f\n", (int)fx, (int)fy, nx, ny);
-    sendStick(nx, ny);
+    Serial.printf("X %4d mV  Y %4d mV  |  nx %+.2f  ny %+.2f  |  btn %d\n",
+                  (int)fx, (int)fy, nx, ny, digitalRead(PIN_BTN) == LOW);
   }
 }
