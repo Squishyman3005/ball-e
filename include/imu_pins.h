@@ -5,8 +5,8 @@
 // Leave the board's CS pin UNCONNECTED and never ground it.
 #pragma once
 
-constexpr int IMU_PIN_SCL  = 12;  // board label SCL
-constexpr int IMU_PIN_SDA  = 11;  // board label SDA
+constexpr int IMU_PIN_SCL  = 2;   // board label SCL  (moved off 12: GPIO11/12 now drive Motor 1)
+constexpr int IMU_PIN_SDA  = 1;   // board label SDA
 constexpr int IMU_PIN_SDO  = 13;  // board label SDO: address select, held high by a weak pull-up -> 0x69
 constexpr int IMU_PIN_INT1 = 14;  // board label INT / INT1 (data-ready interrupt)
 constexpr int IMU_PIN_CS   = -1;  // not connected (see above). Set to a GPIO only on a board with a usable CS.

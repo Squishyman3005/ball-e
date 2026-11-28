@@ -8,6 +8,7 @@
 #include <WiFi.h>
 #include <esp_now.h>
 #include <esp_wifi.h>
+#include <esp_mac.h>
 #include "joystick_packet.h"
 
 portMUX_TYPE   mux = portMUX_INITIALIZER_UNLOCKED;
@@ -35,7 +36,10 @@ void setup() {
   Serial.begin(115200);
   WiFi.mode(WIFI_STA);
   esp_wifi_set_channel(ESPNOW_CHANNEL, WIFI_SECOND_CHAN_NONE);
-  Serial.printf("receiver MAC: %s, channel %d\n", WiFi.macAddress().c_str(), ESPNOW_CHANNEL);
+  uint8_t mac[6];
+  esp_read_mac(mac, ESP_MAC_WIFI_STA);  // WiFi.macAddress() reads 00:00:.. until the radio has fully started
+  Serial.printf("receiver MAC: %02X:%02X:%02X:%02X:%02X:%02X, channel %d\n",
+                mac[0], mac[1], mac[2], mac[3], mac[4], mac[5], ESPNOW_CHANNEL);
   if (esp_now_init() != ESP_OK) {
     Serial.println("ESP-NOW init failed");
     while (true) delay(1000);

@@ -18,7 +18,7 @@ constexpr int PIN_BTN = 10;
 
 constexpr bool  INVERT_X     = false;  // flip if the dot moves the wrong way
 constexpr bool  INVERT_Y     = false;
-constexpr float DEADZONE     = 0.08f;  // radial inner deadzone (pots jitter more than hall sensors)
+constexpr float DEADZONE     = 0.15f;  // radial inner deadzone: pots jitter, and the center shifts ~0.1 when the OLED loads 3V3
 constexpr float OUTER_MARGIN = 0.03f;  // so full deflection reliably reaches 1.0
 constexpr int   ADC_CLIP_MV  = 2450;   // C3 ADC saturates ~2.5 V
 constexpr int   OVERSAMPLE   = 8;
