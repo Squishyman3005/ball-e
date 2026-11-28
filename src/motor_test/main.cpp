@@ -19,6 +19,7 @@
   gear ratio.
 */
 #include <Arduino.h>
+#include "MotorDriver.h"
 #include "QuadEncoder.h"
 #include "motor_config.h"
 
@@ -29,6 +30,7 @@ using motor::Decay;
 #endif
 static_assert(MOTOR_TEST_ONLY >= 0 && MOTOR_TEST_ONLY <= MOTOR_COUNT, "MOTOR_TEST_ONLY out of range");
 
+static MotorDriver drv[MOTOR_COUNT];
 static QuadEncoder enc[MOTOR_COUNT];
 static bool  encOk[MOTOR_COUNT];
 static int   sel = MOTOR_TEST_ONLY ? MOTOR_TEST_ONLY - 1 : 0;  // selected motor
@@ -41,13 +43,6 @@ static int   numLen = 0;
 static const MotorDef &M() { return MOTORS[sel]; }
 static QuadEncoder &E() { return enc[sel]; }
 
-static void writeBridge(int i, const motor::BridgeDuty &d) {
-  const uint32_t full = 1u << MOTOR_PWM_BITS;  // writing 2^bits holds the pin high for the whole period
-  ledcWrite(MOTORS[i].in1, (uint32_t)(d.in1 * full + 0.5f));
-  ledcWrite(MOTORS[i].in2, (uint32_t)(d.in2 * full + 0.5f));
-}
-static void writeBridge(const motor::BridgeDuty &d) { writeBridge(sel, d); }
-
 // Wheel surface speed in mm/s from motor-shaft RPM.
 static float surfaceMmS(float motorRpm) { return motorRpm / MOTOR_GEAR_RATIO / 60.0f * 3.14159265f * M().wheelDiameterMm; }
 
@@ -57,11 +52,11 @@ static void driveUpdate() {
   uint32_t now = micros();
   float dt = (now - lastUs) * 1e-6f;
   lastUs = now;
-  if (braking) { cmd = 0; writeBridge(motor::brake()); return; }
+  if (braking) { cmd = 0; drv[sel].brake(); return; }
   cmd = motor::slew(cmd, target, MOTOR_SLEW_PER_SEC * dt);
   // Slow decay at exactly 0 would brake; a stopped test motor should coast so it can be turned by hand.
-  if (cmd == 0) writeBridge(motor::coast());
-  else          writeBridge(motor::bridge(cmd, decay, M().motorReverse));
+  if (cmd == 0) drv[sel].coast();
+  else          drv[sel].set(cmd, decay);
 }
 
 static void setTarget(float t) {
@@ -201,13 +196,10 @@ void setup() {
                 MOTOR_GEAR_RATIO);
   // All bridges to coast before anything else, so no motor twitches at boot.
   for (int i = 0; i < MOTOR_COUNT; i++) {
-    if (!ledcAttach(MOTORS[i].in1, MOTOR_PWM_HZ, MOTOR_PWM_BITS) ||
-        !ledcAttach(MOTORS[i].in2, MOTOR_PWM_HZ, MOTOR_PWM_BITS)) {
-      Serial.printf("ERROR: ledcAttach failed for %s - halting with every motor off\n", MOTORS[i].name);
-      for (int j = 0; j < i; j++) writeBridge(j, motor::coast());
-      while (true) delay(1000);
+    if (!drv[i].begin(MOTORS[i].in1, MOTORS[i].in2, MOTORS[i].motorReverse, MOTOR_PWM_HZ, MOTOR_PWM_BITS)) {
+      Serial.printf("ERROR: PWM setup failed for %s - halting with every motor off\n", MOTORS[i].name);
+      while (true) delay(1000);  // begin() leaves every attached pin low: all motors coast
     }
-    writeBridge(i, motor::coast());
   }
   for (int i = 0; i < MOTOR_COUNT; i++) {
     encOk[i] = enc[i].begin(MOTORS[i].encA, MOTORS[i].encB, MOTORS[i].encReverse);

@@ -11,20 +11,16 @@
   This is open loop (same power to every wheel), so the 82 mm front wheel's surface runs ~1.7x faster.
 */
 #include <Arduino.h>
+#include "MotorDriver.h"
 #include "QuadEncoder.h"
 #include "motor_config.h"
 
+static MotorDriver drv[MOTOR_COUNT];
 static QuadEncoder enc[MOTOR_COUNT];
 static float target = 0, cmd = 0;
 static bool  braking = false;
 static char  numBuf[6];
 static int   numLen = 0;
-
-static void writeBridge(int i, const motor::BridgeDuty &d) {
-  const uint32_t full = 1u << MOTOR_PWM_BITS;  // writing 2^bits holds the pin high for the whole period
-  ledcWrite(MOTORS[i].in1, (uint32_t)(d.in1 * full + 0.5f));
-  ledcWrite(MOTORS[i].in2, (uint32_t)(d.in2 * full + 0.5f));
-}
 
 static float outRpm(int32_t counts, float dtSec) {
   return motor::rpm(counts, dtSec, ENC_COUNTS_PER_MOTOR_REV) / MOTOR_GEAR_RATIO;
@@ -38,12 +34,14 @@ static void driveUpdate() {
   lastUs = now;
   if (braking) {
     cmd = 0;
-    for (int i = 0; i < MOTOR_COUNT; i++) writeBridge(i, motor::brake());
+    for (auto &d : drv) d.brake();
     return;
   }
   cmd = motor::slew(cmd, target, MOTOR_SLEW_PER_SEC * dt);
-  for (int i = 0; i < MOTOR_COUNT; i++)
-    writeBridge(i, cmd == 0 ? motor::coast() : motor::bridge(cmd, motor::Decay::Slow, MOTORS[i].motorReverse));
+  for (auto &d : drv) {
+    if (cmd == 0) d.coast();
+    else          d.set(cmd, motor::Decay::Slow);
+  }
 }
 
 static void setTarget(float t) {
@@ -139,13 +137,10 @@ void setup() {
   Serial.println("\nmotors_all: every motor gets the same command");
   // All bridges to coast before anything else, so no motor twitches at boot.
   for (int i = 0; i < MOTOR_COUNT; i++) {
-    if (!ledcAttach(MOTORS[i].in1, MOTOR_PWM_HZ, MOTOR_PWM_BITS) ||
-        !ledcAttach(MOTORS[i].in2, MOTOR_PWM_HZ, MOTOR_PWM_BITS)) {
-      Serial.printf("ERROR: ledcAttach failed for %s - halting with every motor off\n", MOTORS[i].name);
-      for (int j = 0; j < i; j++) writeBridge(j, motor::coast());
-      while (true) delay(1000);
+    if (!drv[i].begin(MOTORS[i].in1, MOTORS[i].in2, MOTORS[i].motorReverse, MOTOR_PWM_HZ, MOTOR_PWM_BITS)) {
+      Serial.printf("ERROR: PWM setup failed for %s - halting with every motor off\n", MOTORS[i].name);
+      while (true) delay(1000);  // begin() leaves every attached pin low: all motors coast
     }
-    writeBridge(i, motor::coast());
   }
   for (int i = 0; i < MOTOR_COUNT; i++) {
     bool ok = enc[i].begin(MOTORS[i].encA, MOTORS[i].encB, MOTORS[i].encReverse);
