@@ -18,6 +18,9 @@ constexpr int PIN_BTN = 10;
 
 constexpr bool  INVERT_X     = false;  // flip if the dot moves the wrong way
 constexpr bool  INVERT_Y     = false;
+// The stick button also drives the robot (short press = start/stop, 1 s hold = raise legs), so switching screen
+// modes needs a much longer hold.
+constexpr uint32_t MODE_HOLD_MS = 3000;
 constexpr float DEADZONE     = 0.15f;  // radial inner deadzone: pots jitter, and the center shifts ~0.1 when the OLED loads 3V3
 constexpr float OUTER_MARGIN = 0.03f;  // so full deflection reliably reaches 1.0
 constexpr int   ADC_CLIP_MV  = 2450;   // C3 ADC saturates ~2.5 V
@@ -88,7 +91,7 @@ int pollButton() {
     if (stable == LOW) { downAt = now; longFired = false; }
     else if (!longFired) return 1;
   }
-  if (stable == LOW && !longFired && now - downAt > 800) { longFired = true; return 2; }
+  if (stable == LOW && !longFired && now - downAt > MODE_HOLD_MS) { longFired = true; return 2; }
   return 0;
 }
 
@@ -182,10 +185,10 @@ void drawReadout(float nx, float ny) {
 
 // ------------------------- Modes -------------------------
 void runLive(bool pressed) {
-  if (pressed) { useDeadzone = !useDeadzone; flash(useDeadzone ? "deadzone ON" : "deadzone OFF"); }
+  (void)pressed;  // the short press belongs to the robot (start/stop); the deadzone stays on
   float nx, ny;
   normalize(fx, fy, nx, ny, true);
-  drawHeader("LIVE", "hold: next mode");
+  drawHeader("LIVE", "hold 3s: mode");
   drawGauge();
   drawDot(nx, ny);
   drawReadout(nx, ny);
@@ -278,11 +281,14 @@ void initEspNow() {
   if (esp_now_add_peer(&peer) != ESP_OK) Serial.println("ESP-NOW add peer failed");
 }
 
+// Only LIVE mode drives the robot. In TRACE/CALIBRATE the stick is swept to its limits, so those modes send a
+// centered stick and no button: the link stays fresh (the robot keeps balancing) but it won't move or toggle.
 void sendStick(float nx, float ny) {
+  bool live = mode == LIVE;
   pkt.seq++;
-  pkt.nx = nx;
-  pkt.ny = ny;
-  pkt.pressed = digitalRead(PIN_BTN) == LOW;
+  pkt.nx = live ? nx : 0;
+  pkt.ny = live ? ny : 0;
+  pkt.pressed = live && digitalRead(PIN_BTN) == LOW;
   esp_now_send(RECEIVER_MAC, (const uint8_t *)&pkt, sizeof pkt);
 }
 

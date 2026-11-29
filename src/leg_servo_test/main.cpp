@@ -1,0 +1,76 @@
+/*
+  Leg servo calibration (robot_clasp): find LEG_UP_US / LEG_DOWN_US for each leg (include/robot_config.h).
+    pio run -e leg_servo_test -t upload && pio device monitor -e leg_servo_test
+  Servos on the 5 V buck (ground shared with the S3), signals on LEG_SERVO_PINS. The motors are held coasting.
+  Only ONE servo is ever powered with pulses: selecting another leg releases the previous one (limp), so the buck
+  only ever feeds one servo.
+  Keys:
+    1 2 3   select leg (starts released: no pulses until you move it)
+    + -     +-10 us       ] [   +-50 us       c   1500 us (center)
+    u d     jump to this leg's configured LEG_UP_US / LEG_DOWN_US
+    x       release (limp)      p   print the current values
+  Every pulse is clamped to LEG_SERVO_MIN_US..LEG_SERVO_MAX_US (1501MG travel). Go slowly near the ball: the
+  "down" value is where the wheel just presses onto the ball, not where the servo stalls.
+*/
+#include <Arduino.h>
+#include "LegServos.h"
+#include "MotorDriver.h"
+#include "motor_config.h"
+#include "robot_config.h"
+
+static LegServos   legs;
+static MotorDriver drv[MOTOR_COUNT];
+static int   sel = 0;
+static float us[MOTOR_COUNT] = {1500, 1500, 1500};
+static bool  live = false;  // is the selected leg getting pulses
+
+static void show() {
+  Serial.printf("leg %d (GPIO%d): %s %4.0f us   config up=%d down=%d\n", sel + 1, LEG_SERVO_PINS[sel],
+                live ? "holding" : "released", us[sel], LEG_UP_US[sel], LEG_DOWN_US[sel]);
+}
+
+static void move(float to) {
+  us[sel] = constrain(to, (float)LEG_SERVO_MIN_US, (float)LEG_SERVO_MAX_US);
+  legs.writeUs(sel, us[sel]);
+  live = true;
+  show();
+}
+
+void setup() {
+  for (int i = 0; i < MOTOR_COUNT; i++)  // motors coasting first
+    drv[i].begin(MOTORS[i].in1, MOTORS[i].in2, MOTORS[i].motorReverse, MOTOR_PWM_HZ, MOTOR_PWM_BITS);
+  Serial.begin(115200);
+  delay(300);
+  Serial.println("\nleg_servo_test: one leg at a time. 1/2/3 select, +/- ]/[ move, c center, u/d config, x release");
+  if (!legs.begin(LEG_SERVO_PINS, LEG_SERVO_MIN_US, LEG_SERVO_MAX_US)) {
+    Serial.println("ERROR: MCPWM setup failed");
+    while (true) delay(1000);
+  }
+  for (int i = 0; i < MOTOR_COUNT; i++) us[i] = LEG_UP_US[i];
+  show();
+}
+
+void loop() {
+  while (Serial.available()) {
+    char c = Serial.read();
+    switch (c) {
+      case '1': case '2': case '3':
+        legs.release(sel);
+        live = false;
+        sel = c - '1';
+        show();
+        break;
+      case '+': case '=': move(us[sel] + 10); break;
+      case '-': case '_': move(us[sel] - 10); break;
+      case ']': move(us[sel] + 50); break;
+      case '[': move(us[sel] - 50); break;
+      case 'c': move(1500); break;
+      case 'u': move(LEG_UP_US[sel]); break;
+      case 'd': move(LEG_DOWN_US[sel]); break;
+      case 'x': legs.release(sel); live = false; show(); break;
+      case 'p':
+        for (int i = 0; i < MOTOR_COUNT; i++) Serial.printf("  leg %d: %4.0f us\n", i + 1, us[i]);
+        break;
+    }
+  }
+}
