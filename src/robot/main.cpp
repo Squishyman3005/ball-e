@@ -57,6 +57,7 @@
 #endif
 #if ROBOT_CLASP
 #include "LegServos.h"
+#include "leg_report.h"
 #endif
 
 using namespace balance;
@@ -86,7 +87,8 @@ static void IRAM_ATTR onImuInt() { imuEdges = imuEdges + 1; }
 static MotorDriver drv[MOTOR_COUNT];
 static QuadEncoder enc[MOTOR_COUNT];
 #if ROBOT_CLASP
-static LegServos legs;
+static LegServos  legs;
+static LegTargets legT;  // up/down pulse per leg: from the ball geometry, or the hand-measured fallback
 #endif
 
 static void coastAll() { for (auto &d : drv) d.coast(); }
@@ -186,9 +188,8 @@ void setup() {
 
 #if ROBOT_CLASP
   if (!legs.begin(LEG_SERVO_PINS, LEG_SERVO_MIN_US, LEG_SERVO_MAX_US)) halt("leg servo (MCPWM) setup failed");
-  bool calibrated = true;
-  for (int i = 0; i < MOTOR_COUNT; i++) calibrated &= LEG_UP_US[i] != LEG_DOWN_US[i];
-  if (!calibrated) Serial.println("NOTE: LEG_UP_US == LEG_DOWN_US for some leg: measure them with leg_servo_test");
+  legT = legTargets();
+  printLegTargets(legT);
 #endif
 
   if (!imuMount().valid()) halt("imuMount() in robot_config.h is not a valid axis mapping");
@@ -255,7 +256,7 @@ static void driveLegs() {
   if (!arming.legsActive()) return;  // never moved yet: servos stay limp (no pulses)
   for (int i = 0; i < MOTOR_COUNT; i++) {
     float p = arming.legPosition(i);
-    legs.writeUs(i, LEG_UP_US[i] + p * (LEG_DOWN_US[i] - LEG_UP_US[i]));
+    legs.writeUs(i, legT.upUs[i] + p * (legT.downUs[i] - legT.upUs[i]));
   }
 }
 #endif

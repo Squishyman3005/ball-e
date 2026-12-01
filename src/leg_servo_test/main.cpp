@@ -1,5 +1,8 @@
 /*
-  Leg servo calibration (robot_clasp): find LEG_UP_US / LEG_DOWN_US for each leg (include/robot_config.h).
+  Leg servo calibration (robot_clasp), include/robot_config.h:
+    - the two-point servo calibration LEG_CAL_US_A/B at known leg angles LEG_CAL_DEG_A/B (put the leg at a known
+      angle with a square or a phone level, read the pulse here), which the ball geometry needs, or
+    - hand-measured LEG_UP_US / LEG_DOWN_US, if not using the geometry.
     pio run -e leg_servo_test -t upload && pio device monitor -e leg_servo_test
   Servos on the 5 V buck (ground shared with the S3), signals on LEG_SERVO_PINS. The motors are held coasting.
   Only ONE servo is ever powered with pulses: selecting another leg releases the previous one (limp), so the buck
@@ -7,7 +10,7 @@
   Keys:
     1 2 3   select leg (starts released: no pulses until you move it)
     + -     +-10 us       ] [   +-50 us       c   1500 us (center)
-    u d     jump to this leg's configured LEG_UP_US / LEG_DOWN_US
+    u d     jump to this leg's up / down target (from the geometry if it solves, else LEG_UP_US / LEG_DOWN_US)
     x       release (limp)      p   print the current values
   Every pulse is clamped to LEG_SERVO_MIN_US..LEG_SERVO_MAX_US (1501MG travel). Go slowly near the ball: the
   "down" value is where the wheel just presses onto the ball, not where the servo stalls.
@@ -16,6 +19,7 @@
 #include "LegServos.h"
 #include "MotorDriver.h"
 #include "motor_config.h"
+#include "leg_report.h"
 #include "robot_config.h"
 
 static LegServos   legs;
@@ -23,10 +27,14 @@ static MotorDriver drv[MOTOR_COUNT];
 static int   sel = 0;
 static float us[MOTOR_COUNT] = {1500, 1500, 1500};
 static bool  live = false;  // is the selected leg getting pulses
+static LegTargets legT;
 
 static void show() {
-  Serial.printf("leg %d (GPIO%d): %s %4.0f us   config up=%d down=%d\n", sel + 1, LEG_SERVO_PINS[sel],
-                live ? "holding" : "released", us[sel], LEG_UP_US[sel], LEG_DOWN_US[sel]);
+  Serial.printf("leg %d (GPIO%d): %s %4.0f us", sel + 1, LEG_SERVO_PINS[sel], live ? "holding" : "released",
+                us[sel]);
+  balance::ServoCal cal = legServoCal(sel);
+  if (cal.valid()) Serial.printf(" = %5.1f deg", balance::servoDegForUs(cal, us[sel]));
+  Serial.printf("   targets up=%.0f down=%.0f us\n", legT.upUs[sel], legT.downUs[sel]);
 }
 
 static void move(float to) {
@@ -46,7 +54,9 @@ void setup() {
     Serial.println("ERROR: MCPWM setup failed");
     while (true) delay(1000);
   }
-  for (int i = 0; i < MOTOR_COUNT; i++) us[i] = LEG_UP_US[i];
+  legT = legTargets();
+  printLegTargets(legT);
+  for (int i = 0; i < MOTOR_COUNT; i++) us[i] = legT.upUs[i];
   show();
 }
 
@@ -65,8 +75,8 @@ void loop() {
       case ']': move(us[sel] + 50); break;
       case '[': move(us[sel] - 50); break;
       case 'c': move(1500); break;
-      case 'u': move(LEG_UP_US[sel]); break;
-      case 'd': move(LEG_DOWN_US[sel]); break;
+      case 'u': move(legT.upUs[sel]); break;
+      case 'd': move(legT.downUs[sel]); break;
       case 'x': legs.release(sel); live = false; show(); break;
       case 'p':
         for (int i = 0; i < MOTOR_COUNT; i++) Serial.printf("  leg %d: %4.0f us\n", i + 1, us[i]);

@@ -30,13 +30,13 @@ constexpr int MOTOR_COUNT = 3;
 // GPIOs avoid the S3 boot pins (0, 3, 45, 46), USB (19/20), flash/PSRAM (26-37), UART0 (43/44), and the pins
 // reserved for the IMU (include/imu_pins.h: SDA 1, SCL 2, SDO 13, INT1 14) and battery sense (10).
 // 40-42 are JTAG pins, free because this board debugs over USB (GPIO39 is unused: on this board its output never
-// reached the driver, so M3 IN1 is on 47). Their reset-time pull state isn't
+// reached the driver, so M3 IN1 is on 48). Their reset-time pull state isn't
 // guaranteed, so a 10k pull-down from each DRV8871 IN pin to GND keeps every motor still while the S3 boots.
 constexpr MotorDef MOTORS[MOTOR_COUNT] = {
   //  name       in1  in2  encA encB  motorRev  encRev  wheel mm
   {"M1 front",   11,  12,   6,   7,   false,    true,   82},  // bench- and battery-tested
   {"M2 120deg",   4,   5,  15,  17,   false,    true,   48},  // battery-tested; motorReverse still to be set for the ballbot convention
-  {"M3 240deg",  47,  40,  41,  42,   false,    true,   48},  // battery-tested; IN1 moved off GPIO39 (its output never reached the driver)
+  {"M3 240deg",  48,  40,  41,  42,   false,    true,   48},  // IN1: 39 (old S3) and 47 (new S3) never reached the driver; now on 48
 };
 
 constexpr uint32_t MOTOR_PWM_HZ   = 20000;  // above hearing; DRV8871 is fine up to ~100 kHz

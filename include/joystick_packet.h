@@ -6,7 +6,7 @@
 constexpr uint8_t ESPNOW_CHANNEL = 1;
 
 // Receiver (ESP32-S3) Wi-Fi STA MAC, as printed by the receiver firmware.
-constexpr uint8_t RECEIVER_MAC[6] = {0x28, 0x84, 0x85, 0x65, 0x52, 0xB8};
+constexpr uint8_t RECEIVER_MAC[6] = {0x7C, 0xE8, 0xB1, 0xA3, 0xD9, 0x84};  // robot S3 (fresh board, 2026-12-01)
 
 struct __attribute__((packed)) JoystickPacket {
   uint32_t seq;      // increments every packet; gaps on the receiver = lost packets
