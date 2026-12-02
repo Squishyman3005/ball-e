@@ -17,8 +17,8 @@ Vec2 balanceCommand(const Tilt &t, const BalanceGains &g);
 
 // One wheel. driveAngleDeg = direction this wheel pushes the robot when given +1, measured from forward toward
 // right, seen from above (0 = pushes forward, 90 = pushes right). The final robot has three wheels 120 deg apart;
-// their drive angles depend on how the omni-wheels meet the ball (tangential mounting is 90 deg off the wheel's
-// position around the body), so set them from the real geometry.
+// their drive angles depend on how the omni-wheels meet the ball (radial mounting pushes along the wheel's position
+// around the body, tangential mounting 90 deg off it: drive.h), so set them from the real geometry.
 struct Wheel {
   float driveAngleDeg = 0;
 };

@@ -22,7 +22,7 @@
   Serial keys (115200):
     0 stop (motors off)   1 = button press   m Fixed/Priority budget   h help
     f b l r  direction test, disarmed only: push forward/back/left/right at DIRTEST_CMD for DIRTEST_MS
-    y        direction test: spin (yaw) at +DIRTEST_CMD
+    y        direction test: spin (yaw) at +DIRTEST_CMD (tangential wheels only)
     d u      clasp build: lower / raise the legs without balancing
   Log, 20 Hz:
     <state> fwd=<deg> right=<deg> cmd=<m1,m2,m3> mm/s=<m1,m2,m3> joy=<nx,ny|stale> [legs=<0..1 x3>]
@@ -155,7 +155,10 @@ static void handleKeys(const ArmingInputs &in) {
       case 'b': startTest({0, -DIRTEST_CMD}, 0, "push BACK"); break;
       case 'l': startTest({-DIRTEST_CMD, 0}, 0, "push LEFT"); break;
       case 'r': startTest({DIRTEST_CMD, 0}, 0, "push RIGHT"); break;
-      case 'y': startTest({}, DIRTEST_CMD, "SPIN (+yaw)"); break;
+      case 'y':
+        if (WHEELS_PUSH_RADIALLY) Serial.println("y: radial wheels can't spin the robot (WHEELS_PUSH_RADIALLY)");
+        else                      startTest({}, DIRTEST_CMD, "SPIN (+yaw)");
+        break;
       case 'd': arming.requestLower(in); break;
       case 'u': arming.requestRaise(in.nowMs); break;
       case 'h': case '?': help(); break;
@@ -234,7 +237,8 @@ static void driveMotors(uint32_t nowMs, float dt) {
       userCmd = {joyLatest.nx, joyLatest.ny};
       portEXIT_CRITICAL(&joyMux);
     }
-    DriveOutput o = wheelCommands(balanceCmd, userCmd, -KYAW * yawRateDps, geom, budgetCfg);
+    float yaw = WHEELS_PUSH_RADIALLY ? 0.0f : -KYAW * yawRateDps;  // radial wheels: equal commands only fight
+    DriveOutput o = wheelCommands(balanceCmd, userCmd, yaw, geom, budgetCfg);
     for (int i = 0; i < MOTOR_COUNT; i++) target[i] = o.cmd[i];
     run = true;
   } else if (testActive) {

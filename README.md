@@ -160,7 +160,7 @@ Serial keys (115200 baud):
 | `0` | stop (motors off) |
 | `1` | same as a short button press |
 | `f` `b` `l` `r` | direction test while stopped: push forward/back/left/right at 25% for 0.5 s |
-| `y` | direction test: spin in place |
+| `y` | direction test: spin in place (tangential-wheel builds only; radial wheels can't spin the robot) |
 | `d` `u` | clasp build only: lower / raise the legs without balancing |
 | `m` | toggle the Fixed / Priority output budget |
 | `h` | help |
@@ -179,8 +179,9 @@ balancing  fwd=  +2.1 right=  -0.4 cmd=+0.08,-0.02,-0.06 mm/s= +40, -12, -30 joy
   under it. See `balanceCommand()` in `control.*`.
 - **Joystick:** with the *Priority* budget, balancing takes whatever output it needs and the stick gets the
   leftover headroom, up to `userMax`. The stick can never starve the balance loop. See `mix()`.
-- **Wheels:** each omni wheel pushes along its tangent (its position + 90°), and each wheel's share is a projection
-  of the push vector. An optional yaw-damping term is added equally to all three. The 82 mm wheel's command is
+- **Wheels:** each omni wheel pushes radially, straight in toward or out from the centre along its own position,
+  and each wheel's share is a projection of the push vector. Radial wheels can't spin the robot, so there is no
+  yaw control (the yaw-damping term only applies to a tangential build). The 82 mm wheel's command is
   scaled by 48/82 so all surface speeds match. See `drive.*`.
 - **Safety:** the supervisor turns the motors off on a stale IMU (>20 ms) or a fall (>30°). The arming state
   machine owns the button and the leg sequence. See `control.*` and `arming.*`.
@@ -190,7 +191,7 @@ balancing  fwd=  +2.1 right=  -0.4 cmd=+0.08,-0.02,-0.06 mm/s= +40, -12, -30 joy
 | Setting | Start | Meaning |
 |---|---|---|
 | `imuMount()` | identity | IMU orientation on the robot |
-| `WHEEL_DRIVE_FLIP` | `false` | which tangent a + command pushes along |
+| `WHEEL_DRIVE_FLIP` | `false` | whether a + command pushes the robot out (false) or in (true) |
 | `motorReverse` / `encReverse` | in `motor_config.h` | per-motor direction / encoder sign |
 | `kp`, `kd` | 1/15, 0 | balance stiffness and damping |
 | `KYAW` | 0 | spin damping (try ~0.002 if it slowly rotates) |
@@ -209,7 +210,7 @@ balancing  fwd=  +2.1 right=  -0.4 cmd=+0.08,-0.02,-0.06 mm/s= +40, -12, -30 joy
 | OLED | GND | GND |
 | OLED | SCK | GPIO7 |
 | OLED | SDA | GPIO6 |
-| Joystick | VDD | 3V3 through a 2k resistor |
+| Joystick | VDD | GPIO4 (driven high by the firmware; `PIN_JOY_PWR`) |
 | Joystick | GND | GND |
 | Joystick | VRx | GPIO0 (ADC1) |
 | Joystick | VRy | GPIO1 (ADC1) |

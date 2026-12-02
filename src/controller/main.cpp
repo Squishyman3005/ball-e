@@ -15,6 +15,9 @@ constexpr int PIN_SCL = 7;
 constexpr int PIN_JX  = 0;   // must be ADC1 (GPIO0-4)
 constexpr int PIN_JY  = 1;
 constexpr int PIN_BTN = 10;
+// Joystick VDD is powered from this pin (driven high at boot), so the joystick and the OLED don't have to share
+// the C3's single 3V3 pin. The joystick's two pots draw well under 1 mA. -1 = joystick VDD wired to 3V3 instead.
+constexpr int PIN_JOY_PWR = 4;
 
 constexpr bool  INVERT_X     = false;  // flip if the dot moves the wrong way
 constexpr bool  INVERT_Y     = false;
@@ -294,6 +297,10 @@ void sendStick(float nx, float ny) {
 
 // ------------------------- Setup / loop -------------------------
 void setup() {
+  if (PIN_JOY_PWR >= 0) {  // power the joystick first so it has settled before the centre is read below
+    pinMode(PIN_JOY_PWR, OUTPUT);
+    digitalWrite(PIN_JOY_PWR, HIGH);
+  }
   Serial.begin(115200);
   pinMode(PIN_BTN, INPUT_PULLUP);
   analogReadResolution(12);

@@ -8,8 +8,8 @@
 //            (0 = straight out, 90 = straight down, negative = above horizontal)
 // The ball's centre is then at (0, -R - baseLift): baseLift is how far the wheels hold the base up off the ball.
 //
-// A tangentially mounted wheel's plane contains the direction to the ball's centre, so the wheel touches the ball
-// when |wheelCentre - ballCentre| = R_ball + r_wheel. Solved in closed form: no iteration.
+// The wheels turn in the leg's plane (they push radially), and that plane contains the ball's centre, so the wheel
+// touches the ball when |wheelCentre - ballCentre| = R_ball + r_wheel. Solved in closed form: no iteration.
 #pragma once
 
 namespace balance {

@@ -20,9 +20,13 @@ constexpr float TILT_TAU_SEC = 0.5f;  // complementary filter time constant
 // ---- wheel geometry ----------------------------------------------------------------------------------------
 // Where each wheel sits around the body, degrees clockwise from the front seen from above (motor_config.h order).
 constexpr float WHEEL_AZIMUTH_DEG[MOTOR_COUNT] = {0, 120, 240};
-// TUNE: which tangent +command pushes along. Find it with the direction-test keys (f/b/l/r) on the ball: if the
-// ball goes the opposite way to the key, flip this. If only ONE wheel is wrong, fix that motor's motorReverse in
-// motor_config.h instead (motors_all: all three at +cmd must spin the robot the same way round).
+// How the wheels meet the ball. Ball-E's wheels push RADIALLY: straight in toward / out from the centre (drive.h).
+// Set false only for a build whose wheels push along the tangent.
+constexpr bool WHEELS_PUSH_RADIALLY = true;
+// TUNE: radial: false = +command pushes the robot OUT along that wheel's position, true = IN. Find it with the
+// direction-test keys (f/b/l/r) on the ball: if the ball goes the opposite way to the key, flip this. If only ONE
+// wheel is wrong, fix that motor's motorReverse in motor_config.h instead (motors_all at +cmd: with radial wheels
+// all three must push the same way, all out or all in, so the robot squeezes the ball rather than moving).
 constexpr bool WHEEL_DRIVE_FLIP = false;
 
 inline void wheelGeometry(balance::WheelGeom g[MOTOR_COUNT]) {
@@ -31,7 +35,8 @@ inline void wheelGeometry(balance::WheelGeom g[MOTOR_COUNT]) {
   for (int i = 0; i < MOTOR_COUNT; i++) d[i] = MOTORS[i].wheelDiameterMm;
   balance::wheelSizeScales(d, s);  // the 82 mm front wheel gets 48/82 = 0.59 so surface speeds match
   for (int i = 0; i < MOTOR_COUNT; i++) {
-    g[i].driveAngleDeg = balance::tangentialDriveAngle(WHEEL_AZIMUTH_DEG[i], WHEEL_DRIVE_FLIP);
+    g[i].driveAngleDeg = WHEELS_PUSH_RADIALLY ? balance::radialDriveAngle(WHEEL_AZIMUTH_DEG[i], WHEEL_DRIVE_FLIP)
+                                              : balance::tangentialDriveAngle(WHEEL_AZIMUTH_DEG[i], WHEEL_DRIVE_FLIP);
     g[i].sizeScale = s[i];
   }
 }
@@ -45,8 +50,8 @@ inline balance::BalanceGains balanceGains() {
   return g;
 }
 
-// TUNE: spin damping. Yaw command = -KYAW * yaw rate (deg/s), the same on all wheels. 0 = off. If the robot
-// slowly spins on the ball, try ~0.002; if it spins FASTER with it on, flip the sign.
+// TUNE (tangential wheels only): spin damping. Yaw command = -KYAW * yaw rate (deg/s), the same on all wheels.
+// 0 = off. Radial wheels can't spin the robot, so it's ignored when WHEELS_PUSH_RADIALLY.
 constexpr float KYAW = 0.0f;
 
 inline balance::Budget budget() {

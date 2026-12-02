@@ -18,6 +18,18 @@ static void geometry(WheelGeom g[WHEEL_COUNT]) {
   for (int i = 0; i < WHEEL_COUNT; i++) { g[i].driveAngleDeg = tangentialDriveAngle(az[i], false); g[i].sizeScale = 1; }
 }
 
+void test_radial_drive_angles() {
+  TEST_ASSERT_FLOAT_WITHIN(1e-4f, 0, radialDriveAngle(0, false));      // front wheel pushes forward
+  TEST_ASSERT_FLOAT_WITHIN(1e-4f, 120, radialDriveAngle(120, false));
+  TEST_ASSERT_FLOAT_WITHIN(1e-4f, 420, radialDriveAngle(240, true));   // inward = 180 deg round
+  // Radial wheels at 120 deg: a forward push is carried fully by the front wheel, the back two pull half each.
+  Wheel w0{radialDriveAngle(0, false)}, w1{radialDriveAngle(120, false)}, w2{radialDriveAngle(240, false)};
+  Vec2 fwd{0, 1};
+  TEST_ASSERT_FLOAT_WITHIN(1e-4f, 1.0f, project(fwd, w0));
+  TEST_ASSERT_FLOAT_WITHIN(1e-4f, -0.5f, project(fwd, w1));
+  TEST_ASSERT_FLOAT_WITHIN(1e-4f, -0.5f, project(fwd, w2));
+}
+
 void test_tangential_drive_angles() {
   TEST_ASSERT_FLOAT_WITHIN(1e-4f, 90, tangentialDriveAngle(0, false));
   TEST_ASSERT_FLOAT_WITHIN(1e-4f, 210, tangentialDriveAngle(120, false));
@@ -253,6 +265,7 @@ void test_arming_millis_wraparound() {
 
 int main() {
   UNITY_BEGIN();
+  RUN_TEST(test_radial_drive_angles);
   RUN_TEST(test_tangential_drive_angles);
   RUN_TEST(test_wheel_size_scales);
   RUN_TEST(test_push_right_uses_the_front_wheel_fully);
