@@ -3,6 +3,7 @@
 // Button = the joystick stick button (JoystickPacket.pressed; treat a stale joystick as "not pressed").
 //   Press while Balancing (or Lowering/Settling)  -> Disarmed at once, on the press itself.
 //   Short press (released within longPressMs) while Disarmed:
+//     clasp + stowFirst: -> start request: caller stows + recalibrates, then startLowering() (see ArmingConfig)
 //     fixed legs:  -> Balancing, if ready (calibrated, supervisor ok, upright)
 //     clasp:       -> Lowering (one leg at a time) -> Settling -> Balancing, if ready
 //   Long press (held longPressMs) while Disarmed, clasp only: -> Raising (one leg at a time, reverse order).
@@ -19,6 +20,10 @@ struct ArmingConfig {
   uint32_t longPressMs = 1000;
   uint32_t legSweepMs = 1000;   // time for ONE leg to travel fully up<->down; legs move one at a time
   uint32_t settleMs = 300;      // pause after the last leg reaches the ball, before balancing starts
+  // clasp only: a start press (button short press / serial '1') while disarmed doesn't lower the legs itself; it
+  // raises a start request (takeStartRequest()) for the caller to stow the legs and recalibrate the gyro first,
+  // then call startLowering(). A press while that runs comes back as another request: the caller cancels.
+  bool     stowFirst = false;
 };
 
 struct ArmingInputs {
@@ -45,6 +50,13 @@ class Arming {
   void kill();                                // serial '0': -> Disarmed now, legs hold
   void requestLower(const ArmingInputs &in);  // serial 'd': lower the legs without balancing afterwards
   void requestRaise(uint32_t nowMs);          // serial 'u' / long press
+  // The legs were driven straight to their up position from outside the sweep (main.cpp stow, serial 's'), e.g.
+  // at boot when the servos may still hold the legs down: record them as up, with pulses on. Disarmed only.
+  void markStowed();
+  // stowFirst: true once per start press while disarmed (and clears it).
+  bool takeStartRequest() { bool r = startRequested_; startRequested_ = false; return r; }
+  // stowFirst: the caller has stowed and calibrated: lower the legs and balance, if ready (else lastRefusal()).
+  void startLowering(const ArmingInputs &in);
 
   State   state() const { return state_; }
   bool    motorsOn() const { return state_ == Balancing; }
@@ -72,6 +84,7 @@ class Arming {
   float    leg_[LEGS] = {0, 0, 0};
   bool     legsActive_ = false;
   bool     armAfterLowering_ = false;
+  bool     startRequested_ = false;
   bool     lastButton_ = false, pressConsumed_ = false, longFired_ = false;
   uint32_t pressAtMs_ = 0, lastMoveMs_ = 0, settleAtMs_ = 0;
 };

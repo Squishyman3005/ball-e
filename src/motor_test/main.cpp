@@ -22,6 +22,7 @@
 #include "MotorDriver.h"
 #include "QuadEncoder.h"
 #include "motor_config.h"
+#include "leg_servo_pins.h"
 
 using motor::Decay;
 
@@ -189,6 +190,7 @@ static void handleKey(char c) {
 }
 
 void setup() {
+  holdLegServoSignalsLow();  // first: powered servos must never see a floating signal pin
   Serial.begin(115200);
   delay(500);
   if (MOTOR_TEST_ONLY) Serial.printf("\n*** LOCKED to %s: no other motor can be driven ***", MOTORS[sel].name);

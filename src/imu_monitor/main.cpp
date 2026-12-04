@@ -20,6 +20,7 @@ static GyroBiasEstimator  biasCal(1000, 0.5f);
 static TiltEstimator      tiltEst(TILT_TAU_SEC);
 
 void setup() {
+  holdLegServoSignalsLow();  // first: powered servos must never see a floating signal pin
   Serial.setTxBufferSize(1024);
   Serial.begin(115200);
   delay(300);

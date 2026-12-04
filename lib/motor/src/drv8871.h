@@ -44,4 +44,18 @@ inline float slew(float current, float target, float maxStep) {
   return target;
 }
 
+// Static-friction (deadband) compensation: a loaded gearmotor barely turns below some power, so commands are
+// lifted above that: |out| = minCmd + (1 - minCmd) * |cmd| for |cmd| >= rampBelow, same sign. Below rampBelow
+// the output ramps linearly from 0 to that value, so it stays continuous: a command jittering around zero must
+// not flip the motor between +minCmd and -minCmd (that made the wheels shudder in place). cmd is clamped to -1..1.
+inline float deadbandComp(float cmd, float minCmd, float rampBelow = 0.05f) {
+  if (!(cmd == cmd)) return 0;  // NaN -> off
+  if (cmd > 1) cmd = 1;
+  if (cmd < -1) cmd = -1;
+  float mag = cmd < 0 ? -cmd : cmd;
+  float atRamp = minCmd + (1 - minCmd) * rampBelow;
+  float out = mag >= rampBelow ? minCmd + (1 - minCmd) * mag : mag * atRamp / rampBelow;
+  return cmd < 0 ? -out : out;
+}
+
 }  // namespace motor

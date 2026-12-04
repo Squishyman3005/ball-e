@@ -114,6 +114,20 @@ void test_servo_calibration_two_points() {
   TEST_ASSERT_FALSE(same.valid());
 }
 
+void test_effort_press_quadratic_in_either_direction() {
+  // start 0.3, max 5: nothing up to 0.3, then 5 * ((|c| - 0.3) / 0.7)^2, the same for backward commands.
+  TEST_ASSERT_FLOAT_WITHIN(1e-5f, 0, effortPressDeg(0.3f, 0.3f, 5));
+  TEST_ASSERT_FLOAT_WITHIN(1e-3f, 5 * (0.2f / 0.7f) * (0.2f / 0.7f), effortPressDeg(0.5f, 0.3f, 5));
+  TEST_ASSERT_FLOAT_WITHIN(1e-3f, 5 * (0.5f / 0.7f) * (0.5f / 0.7f), effortPressDeg(-0.8f, 0.3f, 5));
+  TEST_ASSERT_FLOAT_WITHIN(1e-5f, 5, effortPressDeg(1.0f, 0.3f, 5));
+  TEST_ASSERT_FLOAT_WITHIN(1e-5f, 5, effortPressDeg(-1.7f, 0.3f, 5));  // capped
+  TEST_ASSERT_FLOAT_WITHIN(1e-5f, 0, effortPressDeg(NAN, 0.3f, 5));
+  // exponent 1.5 ramps up faster at moderate commands, same endpoints
+  TEST_ASSERT_FLOAT_WITHIN(1e-3f, 5 * powf(0.5f / 0.7f, 1.5f), effortPressDeg(0.8f, 0.3f, 5, 1.5f));
+  TEST_ASSERT_TRUE(effortPressDeg(0.6f, 0.3f, 5, 1.5f) > effortPressDeg(0.6f, 0.3f, 5));
+  TEST_ASSERT_FLOAT_WITHIN(1e-5f, 5, effortPressDeg(1.0f, 0.3f, 5, 1.5f));
+}
+
 int main() {
   UNITY_BEGIN();
   RUN_TEST(test_hand_solved_case_is_straight_down);
@@ -122,5 +136,6 @@ int main() {
   RUN_TEST(test_bigger_wheel_touches_sooner);
   RUN_TEST(test_unreachable_and_bad_inputs);
   RUN_TEST(test_servo_calibration_two_points);
+  RUN_TEST(test_effort_press_quadratic_in_either_direction);
   return UNITY_END();
 }

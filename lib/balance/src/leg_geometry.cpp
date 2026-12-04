@@ -39,6 +39,14 @@ const char *legSolveName(LegSolve s) {
   return "?";
 }
 
+float effortPressDeg(float wheelCmd, float start, float maxDeg, float exponent) {
+  float m = fabsf(wheelCmd);
+  if (!(m > start) || !(start < 1)) return 0;  // also NaN-safe
+  float x = (m - start) / (1 - start);
+  if (x > 1) x = 1;
+  return maxDeg * powf(x, exponent);
+}
+
 float servoUsForDeg(const ServoCal &c, float deg) {
   return c.usA + (deg - c.degA) * (c.usB - c.usA) / (c.degB - c.degA);
 }

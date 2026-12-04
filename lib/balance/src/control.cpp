@@ -10,11 +10,13 @@ static float applyDeadband(float v, float band) {  // continuous: output starts 
   return 0;
 }
 
-Vec2 balanceCommand(const Tilt &t, const BalanceGains &g) {
+Vec2 balanceCommand(const Tilt &t, const BalanceGains &g, Vec2 ballVelMmS) {
   Vec2 out;
-  out.x = g.kp * applyDeadband(t.right, g.deadbandDeg) + g.kd * t.rightRate;
-  out.y = g.kp * applyDeadband(t.fwd, g.deadbandDeg) + g.kd * t.fwdRate;
-  return clampLength(out, 1.0f);
+  float kp = g.kp;
+  if (g.kpBoostDeg > 0) kp *= 1.0f + sqrtf(t.fwd * t.fwd + t.right * t.right) / g.kpBoostDeg;
+  out.x = kp * applyDeadband(t.right, g.deadbandDeg) + g.kd * t.rightRate + g.kv * ballVelMmS.x;
+  out.y = kp * applyDeadband(t.fwd, g.deadbandDeg) + g.kd * t.fwdRate + g.kv * ballVelMmS.y;
+  return clampLength(out, BALANCE_PUSH_LIMIT);
 }
 
 float project(Vec2 v, const Wheel &w) {
@@ -29,11 +31,11 @@ WheelOutput mix(Vec2 balanceCmd, Vec2 userCmd, const Wheel &w, const Budget &b) 
     o.balance = clampf(project(balanceCmd, w), -b.balanceMax, b.balanceMax);
     o.user = user;
   } else {
-    o.balance = clampf(project(balanceCmd, w), -1.0f, 1.0f);
-    float headroom = 1.0f - fabsf(o.balance);
+    o.balance = clampf(project(balanceCmd, w), -BALANCE_PUSH_LIMIT, BALANCE_PUSH_LIMIT);
+    float headroom = fmaxf(0.0f, 1.0f - fabsf(o.balance));
     o.user = clampf(user, -headroom, headroom);
   }
-  o.total = clampf(o.balance + o.user, -1.0f, 1.0f);
+  o.total = clampf(o.balance + o.user, -BALANCE_PUSH_LIMIT, BALANCE_PUSH_LIMIT);
   return o;
 }
 

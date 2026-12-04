@@ -19,9 +19,9 @@ steers it over ESP-NOW.
 - ICM-42688-P IMU breakout (I2C)
 - 3 × GA25-370 gearmotor (12 V, 280 RPM, 1:21.3) with hall quadrature encoders (11 PPR)
 - 3 × DRV8871 H-bridge
-- Omni wheels: Motor 1 (front) 82 mm, Motors 2 and 3 48 mm. Wheels sit 120° apart seen from above.
+- Omni wheels: Motor 1 (front) 80 mm, Motors 2 and 3 48 mm. Wheels sit 120° apart seen from above.
 - Clasp build only: 3 × Power HD 1501MG position servos, one per leg
-- 3S LiPo for the motors. 5 V buck for the servos. The S3 currently runs on USB.
+- 3S LiPo for the motors. 5 V buck (from the battery) for the S3 and the servos.
 
 **Controller:** ESP32-C3 (Ai-Thinker ESP-C3-12F, CH340 USB-serial), SSD1306 128×64 I2C OLED, 5-pin analog
 joystick module.
@@ -35,9 +35,9 @@ The pins below are the source of truth in `include/motor_config.h`, `include/imu
 
 | Motor | Position | Wheel | DRV8871 IN1 | IN2 | Encoder A | Encoder B |
 |---|---|---|---|---|---|---|
-| M1 | front (0°) | 82 mm | GPIO11 | GPIO12 | GPIO6 | GPIO7 |
-| M2 | 120° (back-right) | 48 mm | GPIO4 | GPIO5 | GPIO15 | GPIO17 |
-| M3 | 240° (back-left) | 48 mm | GPIO47 | GPIO40 | GPIO41 | GPIO42 |
+| M1 | front (0°) | 80 mm | GPIO5 | GPIO6 | GPIO42 | GPIO41 |
+| M2 | 120° (back-right) | 48 mm | GPIO48 | GPIO47 | GPIO39 | GPIO38 |
+| M3 | 240° (back-left) | 48 mm | GPIO8 | GPIO9 | GPIO17 | GPIO18 |
 
 Per motor:
 - DRV8871 **GND header → S3 GND**. If it comes loose, the motor stops; a screw terminal or a doubled wire helps.
@@ -47,43 +47,47 @@ Per motor:
 - Encoder harness order: motor −, encoder GND, A, B, encoder 3V3, motor +.
 - Encoder **3V3 → S3 3V3, never 5 V**. All three encoders can share one 3V3 pin. Encoder GND → S3 GND.
 
-M3's IN1 is on GPIO47 because GPIO39 on the first board never reached the driver. Avoid these S3 pins: 0, 3, 45,
-46 (strapping), 19/20 (USB), 26–37 (flash/PSRAM), 43/44 (UART0). GPIO10 is reserved for a future battery-voltage
-divider.
+Avoid these S3 pins: 0, 3, 45, 46 (strapping: an encoder holding GPIO46 high at reset blocks flashing), 19/20 (USB), 26–37
+(flash/PSRAM) and 43/44 (UART0). GPIO10 is reserved for a future battery-voltage divider.
 
 ### IMU (ICM-42688-P, I2C)
 
 | IMU pin | S3 |
 |---|---|
-| SDA | GPIO1 |
-| SCL | GPIO2 |
-| SDO | GPIO13 (address select: 0x69) |
-| INT / INT1 | GPIO14 (data-ready, 1 kHz) |
+| SDA | GPIO15 |
+| SCL | GPIO7 |
+| SDO | GPIO16 (address select: 0x69) |
+| INT / INT1 | GPIO40 (data-ready, 1 kHz) |
 | CS | **not connected. Never ground it**: on this breakout it's tied to VCC, so grounding it shorts the supply. |
 
 ### Leg servos (clasp build)
 
 | Leg | Signal | Power |
 |---|---|---|
-| 1 (M1's arm) | GPIO16 | 5 V buck |
-| 2 (M2's arm) | GPIO18 | 5 V buck |
-| 3 (M3's arm) | GPIO21 | 5 V buck |
+| 1 (M1's arm) | GPIO4 | 5 V buck |
+| 2 (M2's arm) | GPIO11 | 5 V buck |
+| 3 (M3's arm) | GPIO12 | 5 V buck |
 
-Power the servos from the buck, not the S3. Each can draw about 2.5 A when stalled against the ball, so the buck
+Every robot firmware drives the three servo signal pins low first thing at boot: a powered servo on a floating
+signal pin reads noise as pulses and drives its leg to random positions. Add a 10k pull-down from each signal pin
+to GND to cover reset and flashing too. Power the servos from the buck, not the S3. Each can draw about 2.5 A when stalled against the ball, so the buck
 needs to supply around 3 A or more. **Buck GND → S3 GND.** The firmware moves only one servo at a time to keep the
 peak current down.
 
 ### Power
 
 ```
-Battery + → fuse (5 A) → switch → each DRV8871 power +
-Battery − ─────────────────────── each DRV8871 power −      (heavy wire, 16–18 AWG)
-DRV8871 GND header (thin jumper) → S3 GND                     (S3 powered by USB)
+Battery + → fuse (5 A) → switch → each DRV8871 power +, 5 V buck in +
+Battery − ─────────────────────── each DRV8871 power −, buck in −   (heavy wire, 16–18 AWG)
+Buck 5 V out → S3 5V pin, servo +      Buck GND → S3 GND
+DRV8871 GND header (thin jumper) → S3 GND
 ```
 
-- **Order:** power on the S3 (USB) first, then the battery. Power off the battery first.
-- **Emergency stop:** unplug the battery, or send `0` over serial. Unplugging the S3's USB also stops the motors
-  (they coast).
+- **Don't power the S3 from USB and the buck at the same time.** For serial work (flashing, `imu_monitor`,
+  direction tests), unplug the buck's 5 V lead from the S3 and power it from USB; the battery can still run the
+  motors.
+- **Emergency stop:** unplug the battery (or flip the switch), or send `0` over serial when tethered. A short
+  press on the joystick button also stops balancing. A lost joystick link does **not** stop the robot.
 - **Use a fuse and a keyed connector (e.g. XT60).** Never screw live battery leads into terminals. A momentary
   short while doing exactly that pushed battery current through the S3's ground and destroyed the first board.
 - Before connecting the battery, check with a meter that battery + to − is open, and that no S3 pin connects to
@@ -123,7 +127,8 @@ If `pio` isn't on your PATH, use `~/.platformio/penv/bin/pio`.
       937 per wheel turn.
    2. Battery on, then press `t` for the self-test. If a motor's count goes down while driving forward, flip its
       `encReverse` in `motor_config.h`.
-3. **All motors:** run `motors_all`. All three at a + command must turn the robot the same way round. Set
+3. **All motors:** run `motors_all`, robot lifted. The wheels roll radially (along their legs), so at a + command
+   the bottom of every wheel must move the same way: all toward the centre, or all away from it. Set
    `motorReverse` per motor until they do.
 4. **IMU:** run `imu_monitor`. Leaning forward must give fwd > 0, and leaning right must give right > 0. If not,
    change `imuMount()` in `robot_config.h`.
@@ -146,9 +151,9 @@ start it.
 
 | Action | `robot` | `robot_clasp` |
 |---|---|---|
-| Short press of the stick button (robot within 5° of upright) | start balancing | lower legs one at a time (1 → 2 → 3), settle 0.3 s, then balance |
+| Short press of the stick button (robot within 8° of upright) | start balancing | start sequence: stow legs (3 → 2 → 1), recalibrate the gyro (**hold it still ~1 s**), lower legs one at a time (1 → 2 → 3), settle 0.3 s, then balance |
+| Press during the start sequence | n/a | cancel (a stow in progress finishes, legs up) |
 | Press while running | motors off, on the press itself | motors off, **legs stay down** (still clamped) |
-| Short press with legs already down | n/a | balance again |
 | Hold the button 1 s while stopped | n/a | raise legs one at a time (3 → 2 → 1) |
 | Tilt past 30° | motors off until stood back within 5°, then press again | same; legs hold |
 | Joystick link lost (>200 ms) | keeps balancing, stick input ignored | same |
@@ -159,8 +164,14 @@ Serial keys (115200 baud):
 |---|---|
 | `0` | stop (motors off) |
 | `1` | same as a short button press |
-| `f` `b` `l` `r` | direction test while stopped: push forward/back/left/right at 25% for 0.5 s |
-| `y` | direction test: spin in place (tangential-wheel builds only; radial wheels can't spin the robot) |
+| `s` | clasp build: stow the legs (3 → 2 → 1), then recalibrate the gyro. Run after every flash, before balancing |
+| `c` | recalibrate the gyro while stopped (keep it still) |
+| `f` `b` `l` `r` | direction test while stopped: push forward/back/left/right at the test power for 0.8 s (uncapped) |
+| `4` `5` `6` / `$` `%` `^` | wheel test while stopped: M1/M2/M3 alone forward / backward for 0.8 s (no mixing) |
+| `+` `-` | test power for direction and wheel tests, 10% steps (starts at 60%) |
+| `p` `P` / `k` `K` / `v` `V` | live gain tuning: `kp` / `kd` / `kv` up / down 10% (lost on reset; copy keepers to `robot_config.h`) |
+| `o` `O` | `kp` boost stronger / weaker (the lean at which `kp` doubles, −/+ 10%) |
+| `g` | print the live gains |
 | `d` `u` | clasp build only: lower / raise the legs without balancing |
 | `m` | toggle the Fixed / Priority output budget |
 | `h` | help |
@@ -177,12 +188,24 @@ balancing  fwd=  +2.1 right=  -0.4 cmd=+0.08,-0.02,-0.06 mm/s= +40, -12, -30 joy
   noisy). See `lib/balance/src/tilt.*`.
 - **Balance:** a PD controller on tilt. The push vector points the way the robot leans, which drives the ball back
   under it. See `balanceCommand()` in `control.*`.
+- **Drift:** the ball's velocity, estimated from the three wheel encoders (`ballVelocity()`, the mixing run
+  backwards), is fed back through `kv`. Like the cart velocity gain of a cart-pole it has the same sign as `kp`:
+  to stop a forward drift the ball is pushed further forward first, so the robot leans back and then brakes.
+  It acts on the velocity smoothed over `DRIFT_FILTER_SEC` (0.5 s): fed the raw velocity it made every swing
+  reverse harder.
 - **Joystick:** with the *Priority* budget, balancing takes whatever output it needs and the stick gets the
   leftover headroom, up to `userMax`. The stick can never starve the balance loop. See `mix()`.
-- **Wheels:** each omni wheel pushes radially, straight in toward or out from the centre along its own position,
-  and each wheel's share is a projection of the push vector. Radial wheels can't spin the robot, so there is no
-  yaw control (the yaw-damping term only applies to a tangential build). The 82 mm wheel's command is
-  scaled by 48/82 so all surface speeds match. See `drive.*`.
+- **Wheels:** the omni wheels are mounted radially: each rolls along its own leg, so driving one moves the robot
+  along that leg's direction. Each wheel's share is a projection of the push vector onto its leg. Three radial
+  wheels can't turn the ball about the vertical axis, so there is no yaw control. The 80 mm wheel's command is
+  scaled by 48/80 so all surface speeds match (the three wheels' surface speeds must add up to 0 for them to move
+  the ball together). If any wheel would then exceed full output, all three are scaled down together (same
+  ratios), so the scaled-down 80 mm wheel can still reach full output on big corrections. Every non-zero wheel
+  command is then lifted by `MOTOR_MIN_CMD` (deadband compensation), since
+  a loaded motor barely turns at low power. See `drive.*` and `motor::deadbandComp()`.
+- **Slip guard:** gripping wheels' surface speeds sum to ~0. While the sum exceeds `DRIFT_SLIP_MM_S` a wheel is
+  slipping; the fastest one is left out and the ball velocity (for `kv`) is solved from the other two
+  (`ballVelocitySlipSafe()`). See `drive.*` and `motor::deadbandComp()`.
 - **Safety:** the supervisor turns the motors off on a stale IMU (>20 ms) or a fall (>30°). The arming state
   machine owns the button and the leg sequence. See `control.*` and `arming.*`.
 
@@ -191,13 +214,18 @@ balancing  fwd=  +2.1 right=  -0.4 cmd=+0.08,-0.02,-0.06 mm/s= +40, -12, -30 joy
 | Setting | Start | Meaning |
 |---|---|---|
 | `imuMount()` | identity | IMU orientation on the robot |
-| `WHEEL_DRIVE_FLIP` | `false` | whether a + command pushes the robot out (false) or in (true) |
+| `WHEEL_DRIVE_FLIP` | `false` | which way along each leg a + command pushes; set with the `f`/`b`/`l`/`r` direction test |
 | `motorReverse` / `encReverse` | in `motor_config.h` | per-motor direction / encoder sign |
-| `kp`, `kd` | 1/15, 0 | balance stiffness and damping |
-| `KYAW` | 0 | spin damping (try ~0.002 if it slowly rotates) |
+| `kp`, `kd` | 1/4, 0.011 | balance stiffness and damping |
+| `kv` | 0.0011 | ball-velocity feedback per mm/s: stops slow drifts building up speed (flip the sign if drifts speed up) |
+| `kpBoostDeg` | 8 | progressive `kp`: gain doubles at this lean, gentle near upright, strong on big leans |
+| `MOTOR_MIN_CMD` | 0.25 (ramp 0.15) | minimum power for any non-zero wheel command (motor deadband) |
+| `MOTOR_CMD_RANGE` | M1 ±1, M2/M3 ±0.8 | per-motor command limits (uncapped M2/M3 swung more) |
+| `LEG_EFFORT_PRESS_*` | from 0.2, up to 4° / 5.5° / 6.5° per leg, exponent 1.5 | clasp build: a leg presses harder while its wheel drives hard FORWARD (backward it would jam) |
+| `TILT_TRIM_FWD_DEG`, `TILT_TRIM_RIGHT_DEG` | measured | the balance point as the IMU reads it |
 | `userMax` | 0.3 | how hard full stick pushes |
-| `ROBOT_SLEW_PER_SEC` | 20 | command ramp, 0 → 100% in 50 ms |
-| `ARM_MAX_TILT_DEG` | 5 | how upright it must be to start |
+| `ROBOT_SLEW_PER_SEC` | 6 | command ramp, 0 → 100% in ~170 ms (faster broke the wheels' grip) |
+| `ARM_MAX_TILT_DEG` | 8 | how upright it must be to start |
 | `LEG_UP_US`, `LEG_DOWN_US` | 1500 | leg servo positions; measure with `leg_servo_test` |
 
 ## Controller (ESP32-C3)
@@ -210,7 +238,7 @@ balancing  fwd=  +2.1 right=  -0.4 cmd=+0.08,-0.02,-0.06 mm/s= +40, -12, -30 joy
 | OLED | GND | GND |
 | OLED | SCK | GPIO7 |
 | OLED | SDA | GPIO6 |
-| Joystick | VDD | GPIO4 (driven high by the firmware; `PIN_JOY_PWR`) |
+| Joystick | VDD | 3V3 through a 2k resistor |
 | Joystick | GND | GND |
 | Joystick | VRx | GPIO0 (ADC1) |
 | Joystick | VRy | GPIO1 (ADC1) |

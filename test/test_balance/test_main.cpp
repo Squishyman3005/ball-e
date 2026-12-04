@@ -118,8 +118,35 @@ void test_balance_deadband_and_saturation() {
   BalanceGains g;
   Tilt t; t.fwd = 0.8f;
   TEST_ASSERT_FLOAT_WITHIN(1e-6f, 0, balanceCommand(t, g).y);
-  t.fwd = 40; t.right = 40;
-  TEST_ASSERT_FLOAT_WITHIN(0.001f, 1.0f, length(balanceCommand(t, g)));
+  t.fwd = 40; t.right = 40;  // pushes may exceed 1 (the per-wheel output limit is applied after mixing)
+  TEST_ASSERT_FLOAT_WITHIN(0.001f, BALANCE_PUSH_LIMIT, length(balanceCommand(t, g)));
+}
+
+void test_balance_velocity_term_adds_with_kp_sign() {
+  // Ball drifting forward at 300 mm/s, robot upright: kv pushes FURTHER forward (same sign as kp), so the robot
+  // leans back and then brakes the drift. kv = 0 leaves the PD law unchanged.
+  BalanceGains g;
+  Tilt t;
+  TEST_ASSERT_FLOAT_WITHIN(1e-6f, 0, balanceCommand(t, g, {0, 300}).y);
+  g.kv = 0.001f;
+  Vec2 c = balanceCommand(t, g, {-100, 300});
+  TEST_ASSERT_FLOAT_WITHIN(1e-5f, 0.3f, c.y);
+  TEST_ASSERT_FLOAT_WITHIN(1e-5f, -0.1f, c.x);
+  TEST_ASSERT_TRUE(length(balanceCommand(t, g, {0, 5000})) <= BALANCE_PUSH_LIMIT + 1e-6f);  // still clamped
+}
+
+void test_balance_progressive_kp() {
+  // kpBoostDeg 8: at 8 deg of lean the lean term doubles; near upright it barely changes; 0 = plain kp.
+  BalanceGains g;
+  g.kp = 0.1f; g.deadbandDeg = 0;
+  Tilt t; t.fwd = 8;
+  TEST_ASSERT_FLOAT_WITHIN(1e-4f, 0.8f, balanceCommand(t, g).y);   // 0.1 * 8
+  g.kpBoostDeg = 8;
+  TEST_ASSERT_FLOAT_WITHIN(1e-4f, 1.6f, balanceCommand(t, g).y);   // 0.1 * 2 * 8
+  t.fwd = 1;
+  TEST_ASSERT_FLOAT_WITHIN(1e-4f, 0.1f * 1.125f, balanceCommand(t, g).y);
+  t = {}; t.fwd = 3; t.right = 4;  // 5 deg total: x1.625 on both axes
+  TEST_ASSERT_FLOAT_WITHIN(1e-4f, 0.1f * 1.625f * 4, balanceCommand(t, g).x);
 }
 
 // ---- mixer ------------------------------------------------------------------
@@ -266,6 +293,8 @@ int main() {
   RUN_TEST(test_gyro_bias_estimator);
   RUN_TEST(test_gyro_bias_restarts_if_moved);
   RUN_TEST(test_balance_drives_toward_lean);
+  RUN_TEST(test_balance_velocity_term_adds_with_kp_sign);
+  RUN_TEST(test_balance_progressive_kp);
   RUN_TEST(test_balance_deadband_and_saturation);
   RUN_TEST(test_front_wheel_follows_joystick_direction);
   RUN_TEST(test_three_wheels_share_the_work);

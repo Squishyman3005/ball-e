@@ -37,6 +37,7 @@ void Arming::startMove(State s, uint32_t nowMs) {
 
 void Arming::shortPress(const ArmingInputs &in) {
   if (state_ != Disarmed) { state_ = Disarmed; return; }  // any press while active stops everything
+  if (c_.clasp && c_.stowFirst) { startRequested_ = true; return; }
   if (!ready(in)) return;
   if (c_.clasp && !legsDown()) {
     armAfterLowering_ = true;
@@ -46,7 +47,17 @@ void Arming::shortPress(const ArmingInputs &in) {
   }
 }
 
-void Arming::kill() { state_ = Disarmed; }
+void Arming::startLowering(const ArmingInputs &in) {
+  if (state_ != Disarmed || !ready(in)) return;
+  if (c_.clasp && !legsDown()) {
+    armAfterLowering_ = true;
+    startMove(Lowering, in.nowMs);
+  } else {
+    state_ = Balancing;
+  }
+}
+
+void Arming::kill() { state_ = Disarmed; startRequested_ = false; }
 
 void Arming::requestLower(const ArmingInputs &in) {
   if (!c_.clasp) { refusal_ = LegsNotFitted; return; }
@@ -59,6 +70,12 @@ void Arming::requestRaise(uint32_t nowMs) {
   if (!c_.clasp) { refusal_ = LegsNotFitted; return; }
   if (state_ != Disarmed || legsUp()) return;
   startMove(Raising, nowMs);
+}
+
+void Arming::markStowed() {
+  if (state_ != Disarmed) return;
+  for (float &p : leg_) p = 0;
+  legsActive_ = true;
 }
 
 // One leg at a time: Lowering moves the first leg that isn't down yet (0, 1, 2), Raising the last one that isn't

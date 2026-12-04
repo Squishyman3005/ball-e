@@ -4,7 +4,7 @@
     pio run -e robot_clasp -t upload  + leg servos that lower the wheels onto the ball before balancing
 
     IMU (1 kHz, INT1-paced) -> tilt -> balanceCommand() --\
-                                                          +-> wheelCommands(): mix() per wheel, + yaw damping,
+                                                          +-> wheelCommands(): mix() per wheel,
     ESP-NOW joystick (nx, ny) -> user command ------------/   x wheel-size scale -> slew -> MotorDriver x3
     Supervisor: IMU fresh, not fallen over, joystick fresh.  Arming: button -> (legs down) -> balancing.
 
@@ -14,18 +14,29 @@
   Using it:
     Power on: S3 (USB) first, then the battery. Keep the robot STILL for ~1 s while the gyro calibrates.
     Joystick button, short press: start balancing (robot on the ball, within ARM_MAX_TILT_DEG of upright).
-      clasp build: the legs first lower one at a time, then balancing starts. Press again: motors off, legs stay
-      down. Hold the button 1 s while stopped: legs rise one at a time.
+      clasp build: start sequence: the legs stow (3, 2, 1), the gyro recalibrates (hold the robot STILL ~1 s), the
+      legs lower one at a time, then balancing starts. Press during the sequence: cancel. Press while balancing:
+      motors off, legs stay down. Hold the button 1 s while stopped: legs rise one at a time.
     Falling past maxTiltDeg always cuts the motors; stand it back up and press again.
     A lost joystick only stops the user input; the robot keeps balancing. Serial '0' is the remote stop.
 
   Serial keys (115200):
     0 stop (motors off)   1 = button press   m Fixed/Priority budget   h help
-    f b l r  direction test, disarmed only: push forward/back/left/right at DIRTEST_CMD for DIRTEST_MS
-    y        direction test: spin (yaw) at +DIRTEST_CMD (tangential wheels only)
+    c        recalibrate the gyro (disarmed; keep it still)
+    s        clasp build: stow the legs (3, 2, 1), then recalibrate. Run after every flash/boot, before balancing
+    f b l r  direction test, disarmed only: push forward/back/left/right at the test power for DIRTEST_MS
+             (mixed and deadband-compensated like balancing, but NOT capped by MOTOR_CMD_RANGE)
+    4 5 6    wheel test, disarmed only: M1/M2/M3 alone forward at the test power for DIRTEST_MS (no mixing,
+    $ % ^    no deadband compensation); shifted = backward
+    p P / k K / v V   live gain tuning: kp / kd / kv up / down 10% (until reset; copy keepers to robot_config.h)
+    o O      kp boost stronger / weaker (the lean where kp doubles, -/+ 10%)
+    g        print the live gains
+    + -      test power for both, 10% steps (starts at DIRTEST_CMD)
     d u      clasp build: lower / raise the legs without balancing
   Log, 20 Hz:
-    <state> fwd=<deg> right=<deg> cmd=<m1,m2,m3> mm/s=<m1,m2,m3> joy=<nx,ny|stale> [legs=<0..1 x3>]
+    <state> fwd=<deg> right=<deg> cmd=<m1,m2,m3> mm/s=<m1,m2,m3> joy=<nx,ny|stale> [legs=<0..1 x3> press=<+deg x3>]
+    vel=<right,fwd>    (press = the effort press each leg is adding right now)
+      vel = the ball's rolling velocity (mm/s) from the wheel encoders; drift = vel smoothed, fed back through kv
 
   First bring-up, in order:
     1. motor_test, motors_all, imu_monitor pass (see motor_config.h / robot_config.h comments).
@@ -112,32 +123,91 @@ static Budget            budgetCfg = budget();
 static WheelGeom         geom[MOTOR_COUNT];
 static float             slewed[MOTOR_COUNT] = {};  // command actually sent to each motor
 static Tilt              tilt;
-static float             yawRateDps = 0;
 static uint32_t          lastEdgeSeen = 0, lastReadUs = 0;
+static bool              calibPaused = false;  // gyro calibration waits (legs still stowing)
 
-// Direction test (serial f/b/l/r/y): runs only while disarmed and the supervisor is happy.
+// Serial 'c': throw the gyro bias away and measure it again (disarmed only; keep the robot still).
+static void recalibrate(const char *why) {
+  biasCal = GyroBiasEstimator(1000, 0.5f);
+  tiltEst.reset();
+  Serial.printf("%s: calibrating gyro, keep the robot STILL...\n", why);
+}
+
+#if ROBOT_CLASP
+// Serial 's': stow the legs, then recalibrate. The servos keep holding wherever they were without pulses, so after a
+// boot a leg may still be down; this sends each leg straight to its up pulse (leg 3, 2, 1, STOW_STEP_MS apart), waits
+// STOW_SETTLE_MS, then starts the calibration. Arming is impossible meanwhile (the gyro isn't calibrated).
+static bool     stowing = false;
+static uint32_t stowAtMs = 0;
+// Start sequence (ArmingConfig::stowFirst): a start press (button / serial '1') stows, recalibrates, then lowers the
+// legs and balances. Another press while it runs cancels it (the stow itself finishes: legs up is safe).
+static bool     startSeq = false;
+
+static void startStow(uint32_t nowMs, bool thenBalance) {
+  startSeq = thenBalance;
+  if (stowing) return;
+  stowing = true;
+  stowAtMs = nowMs;
+  calibPaused = true;
+  biasCal = GyroBiasEstimator(1000, 0.5f);  // not calibrated until the legs are up and still
+  Serial.printf("stow: raising legs 3, 2, 1, then calibrating the gyro%s\n",
+                thenBalance ? ", then lowering and balancing (press again to cancel)" : "");
+}
+#endif
+
+// Direction test (serial f/b/l/r) and wheel test (4 5 6, $ % ^): run only while disarmed and the supervisor is
+// happy, for DIRTEST_MS.
 static Vec2     testVec;
-static float    testYaw = 0;
+static int      testWheel = -1;          // wheel test: the one motor driven, -1 = direction test
+static float    testWheelCmd = 0;
+static float    testPower = DIRTEST_CMD; // + / - keys: direction and wheel tests
 static uint32_t testUntilMs = 0;
 static bool     testActive = false;
 
-static void startTest(Vec2 v, float yaw, const char *what) {
-  if (arming.state() != Arming::Disarmed) { Serial.println("direction test: only while stopped"); return; }
+static bool testAllowed() {
+  if (arming.state() != Arming::Disarmed) { Serial.println("direction test: only while stopped"); return false; }
   if (!supervisor.motorsEnabled()) {
     Serial.printf("direction test refused: %s\n", Supervisor::reasonName(supervisor.reason()));
-    return;
+    return false;
   }
+  return true;
+}
+
+static void startTest(Vec2 v, const char *what) {
+  if (!testAllowed()) return;
   testVec = v;
-  testYaw = yaw;
+  testWheel = -1;
   testUntilMs = millis() + DIRTEST_MS;
   testActive = true;
   Serial.printf("direction test: %s for %lu ms\n", what, (unsigned long)DIRTEST_MS);
 }
 
+// Per-motor command range (robot_config.h MOTOR_CMD_RANGE).
+static float limitCmd(int i, float c) { return fminf(fmaxf(c, MOTOR_CMD_RANGE[i][0]), MOTOR_CMD_RANGE[i][1]); }
+
+// Balance gains, live-tunable over serial (p P k K v V); start from robot_config.h on every boot.
+static BalanceGains gains = balanceGains();
+
+static void printGains() {
+  Serial.printf("gains: kp %.4f (1/%.2f)  kd %.4f  kv %.5f  kp boost: double at %.1f deg\n", gains.kp,
+                gains.kp > 0 ? 1.0f / gains.kp : 0.0f, gains.kd, gains.kv, gains.kpBoostDeg);
+}
+
+static void startWheelTest(int wheel, float sign) {
+  if (!testAllowed()) return;
+  testWheel = wheel;
+  testWheelCmd = sign * testPower;
+  testUntilMs = millis() + DIRTEST_MS;
+  testActive = true;
+  Serial.printf("direction test: wheel %s alone at %+.0f%% for %lu ms\n", MOTORS[wheel].name, testWheelCmd * 100,
+                (unsigned long)DIRTEST_MS);
+}
+
 static void help() {
-  Serial.println("keys: 0 stop | 1 button | m budget | f b l r y direction test"
+  Serial.println("keys: 0 stop | 1 button | m budget | f b l r direction test | 4 5 6 / $ % ^ wheel test, + - power"
+                 " | p P k K v V o O gains +-10%, g show | c recalibrate gyro"
 #if ROBOT_CLASP
-                 " | d u legs down/up"
+                 " | d u legs down/up, s stow legs + recalibrate"
 #endif
                  " | h help");
 }
@@ -145,22 +215,62 @@ static void help() {
 static void handleKeys(const ArmingInputs &in) {
   while (Serial.available()) {
     switch (Serial.read()) {
-      case '0': arming.kill(); testActive = false; Serial.println("STOP (serial)"); break;
+      case '0':
+        arming.kill();
+        testActive = false;
+#if ROBOT_CLASP
+        startSeq = false;
+#endif
+        Serial.println("STOP (serial)");
+        break;
       case '1': arming.requestToggle(in); break;
       case 'm':
         budgetCfg.mode = budgetCfg.mode == Budget::Fixed ? Budget::Priority : Budget::Fixed;
         Serial.printf("budget mode: %s\n", budgetCfg.mode == Budget::Fixed ? "Fixed" : "Priority");
         break;
-      case 'f': startTest({0, DIRTEST_CMD}, 0, "push FORWARD"); break;
-      case 'b': startTest({0, -DIRTEST_CMD}, 0, "push BACK"); break;
-      case 'l': startTest({-DIRTEST_CMD, 0}, 0, "push LEFT"); break;
-      case 'r': startTest({DIRTEST_CMD, 0}, 0, "push RIGHT"); break;
-      case 'y':
-        if (WHEELS_PUSH_RADIALLY) Serial.println("y: radial wheels can't spin the robot (WHEELS_PUSH_RADIALLY)");
-        else                      startTest({}, DIRTEST_CMD, "SPIN (+yaw)");
+      case 'f': startTest({0, testPower}, "push FORWARD"); break;
+      case 'b': startTest({0, -testPower}, "push BACK"); break;
+      case 'l': startTest({-testPower, 0}, "push LEFT"); break;
+      case 'r': startTest({testPower, 0}, "push RIGHT"); break;
+      case '4': startWheelTest(0, +1); break;
+      case '5': startWheelTest(1, +1); break;
+      case '6': startWheelTest(2, +1); break;
+      case '$': startWheelTest(0, -1); break;
+      case '%': startWheelTest(1, -1); break;
+      case '^': startWheelTest(2, -1); break;
+      case '+': case '=':
+        testPower = fminf(testPower + 0.1f, 1.0f);
+        Serial.printf("test power %.0f%%\n", testPower * 100);
         break;
-      case 'd': arming.requestLower(in); break;
-      case 'u': arming.requestRaise(in.nowMs); break;
+      case '-': case '_':
+        testPower = fmaxf(testPower - 0.1f, 0.1f);
+        Serial.printf("test power %.0f%%\n", testPower * 100);
+        break;
+#if ROBOT_CLASP
+      case 'd': if (!stowing) arming.requestLower(in); break;
+      case 'u': if (!stowing) arming.requestRaise(in.nowMs); break;
+      case 's':
+        if (arming.state() != Arming::Disarmed || testActive) { Serial.println("stow: only while stopped"); break; }
+        if (stowing) break;
+        startStow(in.nowMs, false);
+        break;
+#endif
+      case 'c':
+        if (arming.state() != Arming::Disarmed || testActive) { Serial.println("calibrate: only while stopped"); break; }
+#if ROBOT_CLASP
+        if (stowing) break;
+#endif
+        recalibrate("recalibrate");
+        break;
+      case 'p': gains.kp *= 1.1f; printGains(); break;
+      case 'P': gains.kp /= 1.1f; printGains(); break;
+      case 'k': gains.kd *= 1.1f; printGains(); break;
+      case 'K': gains.kd /= 1.1f; printGains(); break;
+      case 'v': gains.kv *= 1.1f; printGains(); break;
+      case 'V': gains.kv /= 1.1f; printGains(); break;
+      case 'o': gains.kpBoostDeg /= 1.1f; printGains(); break;  // stronger boost (doubles at a smaller lean)
+      case 'O': gains.kpBoostDeg *= 1.1f; printGains(); break;  // weaker boost
+      case 'g': printGains(); break;
       case 'h': case '?': help(); break;
     }
   }
@@ -169,6 +279,7 @@ static void handleKeys(const ArmingInputs &in) {
 // ---- setup -----------------------------------------------------------------------------------------------------
 
 void setup() {
+  holdLegServoSignalsLow();  // first: powered servos must never see a floating signal pin
   // Motors first: every bridge coasting before anything else can take time or fail.
   for (int i = 0; i < MOTOR_COUNT; i++)
     if (!drv[i].begin(MOTORS[i].in1, MOTORS[i].in2, MOTORS[i].motorReverse, MOTOR_PWM_HZ, MOTOR_PWM_BITS)) {
@@ -219,6 +330,32 @@ void setup() {
 
 // ---- loop --------------------------------------------------------------------------------------------------------
 
+// Wheel surface speeds (mm/s, + = a +command's direction), every 20 ms with a light low-pass, for the log; and the
+// ball's drift velocity (ballVelocity() low-passed over DRIFT_FILTER_SEC) for the kv term of the balance law.
+static float wheelMmS[MOTOR_COUNT] = {};
+static Vec2  driftVel;
+
+static void updateWheelSpeeds(uint32_t nowMs) {
+  static uint32_t lastMs = 0;
+  static int32_t lastCount[MOTOR_COUNT] = {};
+  if (nowMs - lastMs < 20) return;
+  float dt = (nowMs - lastMs) * 1e-3f;
+  lastMs = nowMs;
+  for (int i = 0; i < MOTOR_COUNT; i++) {
+    int32_t c = enc[i].count();
+    float rpm = motor::rpm(motor::countDelta(c, lastCount[i]), dt, ENC_COUNTS_PER_MOTOR_REV) / MOTOR_GEAR_RATIO;
+    lastCount[i] = c;
+    float mmS = rpm / 60.0f * 3.14159265f * MOTORS[i].wheelDiameterMm;
+    wheelMmS[i] += 0.5f * (mmS - wheelMmS[i]);
+  }
+  // A slipping wheel makes the plain estimate fiction (M2 spinning at 450 mm/s on a still ball read as ~300 mm/s of
+  // drift, which kv answered by pushing harder the same way: more slip), so the slipping wheel is left out.
+  Vec2 v = ballVelocitySlipSafe(wheelMmS, geom, DRIFT_SLIP_MM_S);
+  float a = fminf(dt / DRIFT_FILTER_SEC, 1.0f);
+  driftVel.x += a * (v.x - driftVel.x);
+  driftVel.y += a * (v.y - driftVel.y);
+}
+
 static void driveMotors(uint32_t nowMs, float dt) {
   float target[MOTOR_COUNT] = {};
   bool run = false;
@@ -230,55 +367,95 @@ static void driveMotors(uint32_t nowMs, float dt) {
   }
 
   if (arming.motorsOn()) {
-    Vec2 balanceCmd = balanceCommand(tilt, balanceGains());
+    Vec2 balanceCmd = balanceCommand(tilt, gains, driftVel);
     Vec2 userCmd;
     if (supervisor.userEnabled()) {
       portENTER_CRITICAL(&joyMux);
       userCmd = {joyLatest.nx, joyLatest.ny};
       portEXIT_CRITICAL(&joyMux);
     }
-    float yaw = WHEELS_PUSH_RADIALLY ? 0.0f : -KYAW * yawRateDps;  // radial wheels: equal commands only fight
-    DriveOutput o = wheelCommands(balanceCmd, userCmd, yaw, geom, budgetCfg);
-    for (int i = 0; i < MOTOR_COUNT; i++) target[i] = o.cmd[i];
+    DriveOutput o = wheelCommands(balanceCmd, userCmd, geom, budgetCfg);
+    for (int i = 0; i < MOTOR_COUNT; i++) target[i] = limitCmd(i, motor::deadbandComp(o.cmd[i], MOTOR_MIN_CMD, MOTOR_MIN_CMD_RAMP));
+    run = true;
+  } else if (testActive && testWheel >= 0) {
+    for (int i = 0; i < MOTOR_COUNT; i++) target[i] = i == testWheel ? testWheelCmd : 0;
     run = true;
   } else if (testActive) {
     Budget full;  // the test vector is fed as "balance", so the user budget doesn't shrink it
-    DriveOutput o = wheelCommands(testVec, {}, testYaw, geom, full);
-    for (int i = 0; i < MOTOR_COUNT; i++) target[i] = o.cmd[i];
+    DriveOutput o = wheelCommands(testVec, {}, geom, full);
+    // Not capped: the direction tests measure where each wheel's grip runs out.
+    for (int i = 0; i < MOTOR_COUNT; i++) target[i] = motor::deadbandComp(o.cmd[i], MOTOR_MIN_CMD, MOTOR_MIN_CMD_RAMP);
     run = true;
   }
 
+  // Each wheel ramps on its own. Ramping all three together (keeps their ratios exactly) was tried 2026-12-02: the
+  // wheel with the biggest change, usually one crossing zero through the MOTOR_MIN_CMD step, held the others back,
+  // so the robot caught leans late and the effort press (which follows slewed[]) pressed less.
   for (int i = 0; i < MOTOR_COUNT; i++) {
     if (!run) { slewed[i] = 0; drv[i].coast(); continue; }
     slewed[i] = motor::slew(slewed[i], target[i], ROBOT_SLEW_PER_SEC * dt);
-    drv[i].set(slewed[i] * MOTOR_MAX_CMD);
+    // Zero command = coast, not the slow-decay brake: a braked geared motor locks its wheel and the ball with it,
+    // so the other wheels would have to fight it.
+    if (slewed[i] == 0) drv[i].coast();
+    else                drv[i].set(slewed[i] * MOTOR_MAX_CMD);
   }
 }
 
 #if ROBOT_CLASP
-static void driveLegs() {
-  if (!arming.legsActive()) return;  // never moved yet: servos stay limp (no pulses)
+static float legExtraDeg[MOTOR_COUNT] = {};  // current effort press per leg, for the log
+
+static void driveLegs(uint32_t nowMs) {
+  if (stowing) {
+    uint32_t t = nowMs - stowAtMs;
+    for (int k = 0; k < MOTOR_COUNT; k++) {
+      int i = MOTOR_COUNT - 1 - k;
+      if (t >= k * STOW_STEP_MS) legs.writeUs(i, legT.upUs[i]);
+    }
+    if (t >= MOTOR_COUNT * STOW_STEP_MS + STOW_SETTLE_MS) {
+      stowing = false;
+      arming.markStowed();
+      calibPaused = false;
+      recalibrate("legs stowed");
+    }
+    return;
+  }
+  if (!arming.legsActive()) return;  // never moved yet: no pulses (the servos hold wherever they are)
   for (int i = 0; i < MOTOR_COUNT; i++) {
     float p = arming.legPosition(i);
-    legs.writeUs(i, legT.upUs[i] + p * (legT.downUs[i] - legT.upUs[i]));
+    float us = legT.upUs[i] + p * (legT.downUs[i] - legT.upUs[i]);
+    // Effort press: fully down, press harder while this leg's wheel drives hard (robot_config.h).
+    if (p >= 1.0f && legT.fromGeometry && legT.downDeg[i] != legT.upDeg[i]) {
+      float effort = LEG_EFFORT_PRESS_FORWARD_ONLY ? fmaxf(slewed[i], 0.0f) : slewed[i];
+      float extraDeg = balance::effortPressDeg(effort, LEG_EFFORT_PRESS_START, LEG_EFFORT_PRESS_MAX_DEG[i],
+                                               LEG_EFFORT_PRESS_EXP);
+      us += extraDeg * (legT.downUs[i] - legT.upUs[i]) / (legT.downDeg[i] - legT.upDeg[i]);
+      legExtraDeg[i] = extraDeg;
+    } else {
+      legExtraDeg[i] = 0;
+    }
+    legs.writeUs(i, us);
   }
 }
 #endif
 
+// Audible "gyro calibrated" cue for when nobody is watching the serial log: every motor buzzes at 400 Hz for
+// 0.15 s. The direction flips every 1.25 ms at low power, far too fast for a wheel to actually turn. Runs once at
+// boot, before anything can be armed.
+static void readyChirp() {
+  for (int k = 0; k < 60; k++) {
+    for (auto &d : drv) d.set(0.3f);
+    delayMicroseconds(1250);
+    for (auto &d : drv) d.set(-0.3f);
+    delayMicroseconds(1250);
+  }
+  for (auto &d : drv) d.coast();
+}
+
 static void logLine(uint32_t nowMs) {
   static uint32_t lastLogMs = 0;
-  static int32_t lastCount[MOTOR_COUNT] = {};
   if (nowMs - lastLogMs < 50) return;
-  float dt = (nowMs - lastLogMs) * 1e-3f;
   lastLogMs = nowMs;
-
-  float mmS[MOTOR_COUNT];
-  for (int i = 0; i < MOTOR_COUNT; i++) {
-    int32_t c = enc[i].count();
-    float rpm = motor::rpm(motor::countDelta(c, lastCount[i]), dt, ENC_COUNTS_PER_MOTOR_REV) / MOTOR_GEAR_RATIO;
-    lastCount[i] = c;
-    mmS[i] = rpm / 60.0f * 3.14159265f * MOTORS[i].wheelDiameterMm;
-  }
+  const float *mmS = wheelMmS;
   char joyStr[24];
   if (supervisor.userEnabled()) {
     float nx, ny;
@@ -296,9 +473,11 @@ static void logLine(uint32_t nowMs) {
   Serial.printf("%-10s fwd=%+6.1f right=%+6.1f cmd=%+.2f,%+.2f,%+.2f mm/s=%+4.0f,%+4.0f,%+4.0f joy=%s", state,
                 tilt.fwd, tilt.right, slewed[0], slewed[1], slewed[2], mmS[0], mmS[1], mmS[2], joyStr);
 #if ROBOT_CLASP
-  Serial.printf(" legs=%.2f,%.2f,%.2f", arming.legPosition(0), arming.legPosition(1), arming.legPosition(2));
+  Serial.printf(" legs=%.2f,%.2f,%.2f press=%+.1f,%+.1f,%+.1f", arming.legPosition(0), arming.legPosition(1),
+                arming.legPosition(2), legExtraDeg[0], legExtraDeg[1], legExtraDeg[2]);
 #endif
-  Serial.println();
+  Vec2 vel = ballVelocitySlipSafe(wheelMmS, geom, DRIFT_SLIP_MM_S);
+  Serial.printf(" vel=%+.0f,%+.0f drift=%+.0f,%+.0f\n", vel.x, vel.y, driftVel.x, driftVel.y);
 }
 
 void loop() {
@@ -336,16 +515,18 @@ void loop() {
   if (ok) {
     Vec3 g = imuMount().apply({s.gx, s.gy, s.gz});
     if (!biasCal.done()) {
-      biasCal.add(g);
+      if (!calibPaused) biasCal.add(g);
       if (biasCal.done()) {
         Vec3 b = biasCal.bias();
         Serial.printf("gyro bias %+.2f %+.2f %+.2f dps (restarts: %d). Ready: press the button to start.\n", b.x,
                       b.y, b.z, biasCal.restarts());
+        readyChirp();
       }
     } else {
       Vec3 b = biasCal.bias();
       tilt = tiltEst.update(imuMount().apply({s.ax, s.ay, s.az}), {g.x - b.x, g.y - b.y, g.z - b.z}, dt);
-      yawRateDps = g.z - b.z;
+      tilt.fwd -= TILT_TRIM_FWD_DEG;      // relative to the balance point (robot_config.h)
+      tilt.right -= TILT_TRIM_RIGHT_DEG;
       supervisor.imuSample(nowMs);
     }
   }
@@ -356,6 +537,24 @@ void loop() {
 
   Arming::State before = arming.state();
   arming.update(in);
+#if ROBOT_CLASP
+  if (arming.takeStartRequest()) {
+    if (startSeq) {
+      startSeq = false;
+      Serial.println("start: cancelled");
+    } else if (testActive) {
+      Serial.println("start: not during a direction test");
+    } else {
+      startStow(nowMs, true);
+    }
+  }
+  // Stowed and calibrated, and the supervisor has fresh tilt again (it saw no IMU samples while calibrating).
+  if (startSeq && !stowing && biasCal.done() && supervisor.motorsEnabled()) {
+    startSeq = false;
+    in.calibrated = true;
+    arming.startLowering(in);
+  }
+#endif
   if (arming.state() != before)
     Serial.printf("state: %s -> %s\n", Arming::stateName(before), Arming::stateName(arming.state()));
   if (arming.lastRefusal() != Arming::None) {
@@ -363,9 +562,10 @@ void loop() {
     arming.clearRefusal();
   }
 
+  updateWheelSpeeds(nowMs);
   driveMotors(nowMs, dt);
 #if ROBOT_CLASP
-  driveLegs();
+  driveLegs(nowMs);
 #endif
   if (biasCal.done()) logLine(nowMs);
 }

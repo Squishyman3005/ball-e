@@ -10,6 +10,7 @@
 #include <esp_wifi.h>
 #include <esp_mac.h>
 #include "joystick_packet.h"
+#include "leg_servo_pins.h"
 
 portMUX_TYPE   mux = portMUX_INITIALIZER_UNLOCKED;
 JoystickPacket latest;
@@ -33,6 +34,7 @@ void onReceive(const esp_now_recv_info_t *info, const uint8_t *data, int len) {
 }
 
 void setup() {
+  holdLegServoSignalsLow();  // first: powered servos must never see a floating signal pin
   Serial.begin(115200);
   WiFi.mode(WIFI_STA);
   esp_wifi_set_channel(ESPNOW_CHANNEL, WIFI_SECOND_CHAN_NONE);

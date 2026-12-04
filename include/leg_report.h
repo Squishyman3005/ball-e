@@ -5,8 +5,8 @@
 
 inline void printLegTargets(const LegTargets &t) {
   if (t.fromGeometry) {
-    Serial.printf("Leg targets from geometry: ball %.1f mm, base lift %.1f mm, preload %.1f deg\n", BALL_DIAMETER_MM,
-                  BASE_LIFT_MM, LEG_PRELOAD_DEG);
+    Serial.printf("Leg targets from geometry: ball %.1f mm, base lift %.1f mm, preload %.1f/%.1f/%.1f deg\n",
+                  BALL_DIAMETER_MM, BASE_LIFT_MM, LEG_PRELOAD_DEG[0], LEG_PRELOAD_DEG[1], LEG_PRELOAD_DEG[2]);
     for (int i = 0; i < MOTOR_COUNT; i++)
       Serial.printf("  leg %d: contact %5.1f deg (touches ball %4.1f deg from the top)  up %5.1f deg = %4.0f us"
                     "  down %5.1f deg = %4.0f us\n",

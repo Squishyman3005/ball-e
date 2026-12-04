@@ -8,12 +8,16 @@
     or type a command in percent and press Enter, e.g.  30<Enter>   -30<Enter>
   Commands ramp (MOTOR_SLEW_PER_SEC) and are capped at +-MOTOR_MAX_CMD.
   Output (5 Hz while anything moves): command, then per motor its output-shaft RPM and wheel surface speed.
-  This is open loop (same power to every wheel), so the 82 mm front wheel's surface runs ~1.7x faster.
+  This is open loop (same power to every wheel), so the 80 mm front wheel's surface runs ~1.7x faster.
+  Direction check (robot lifted): the wheels roll radially, so at +cmd the bottom of every wheel must move the same
+  way (all toward the centre, or all away from it). Flip motorReverse in motor_config.h for any that doesn't.
+  Never run this with the wheels on the ball: three radial wheels at the same command fight each other.
 */
 #include <Arduino.h>
 #include "MotorDriver.h"
 #include "QuadEncoder.h"
 #include "motor_config.h"
+#include "leg_servo_pins.h"
 
 static MotorDriver drv[MOTOR_COUNT];
 static QuadEncoder enc[MOTOR_COUNT];
@@ -132,6 +136,7 @@ static void handleKey(char c) {
 }
 
 void setup() {
+  holdLegServoSignalsLow();  // first: powered servos must never see a floating signal pin
   Serial.begin(115200);
   delay(500);
   Serial.println("\nmotors_all: every motor gets the same command");

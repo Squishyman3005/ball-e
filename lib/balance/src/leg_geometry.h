@@ -8,8 +8,8 @@
 //            (0 = straight out, 90 = straight down, negative = above horizontal)
 // The ball's centre is then at (0, -R - baseLift): baseLift is how far the wheels hold the base up off the ball.
 //
-// The wheels turn in the leg's plane (they push radially), and that plane contains the ball's centre, so the wheel
-// touches the ball when |wheelCentre - ballCentre| = R_ball + r_wheel. Solved in closed form: no iteration.
+// The wheels are mounted radially: each wheel's plane is its leg's plane, which contains the ball's centre, so the wheel touches the ball
+// when |wheelCentre - ballCentre| = R_ball + r_wheel. Solved in closed form: no iteration.
 #pragma once
 
 namespace balance {
@@ -47,6 +47,12 @@ struct ServoCal {
   float usB = 0, degB = 0;
   bool valid() const { return usA > 0 && usB > 0 && usA != usB && degA != degB; }
 };
+
+// Effort press: extra leg angle (deg, >= 0) while this leg's wheel drives hard. The grip a wheel needs grows with
+// the force it delivers, in either direction, so its leg presses harder for as long as it pushes hard.
+// Nothing up to |cmd| = start, then maxDeg * ((|cmd| - start) / (1 - start))^exponent, reaching maxDeg at 1
+// (exponent 2 = quadratic; smaller = faster ramp-up at moderate commands).
+float effortPressDeg(float wheelCmd, float start, float maxDeg, float exponent = 2.0f);
 
 float servoUsForDeg(const ServoCal &c, float deg);
 float servoDegForUs(const ServoCal &c, float us);

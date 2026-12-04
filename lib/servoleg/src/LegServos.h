@@ -1,7 +1,8 @@
 // Three hobby position servos on the ESP32-S3 MCPWM peripheral (ESP-IDF 5 driver, Arduino core 3.x).
 // MCPWM, not LEDC: the motors already use 6 of the S3's 8 LEDC channels. One MCPWM group = one 50 Hz timer and
 // three operators, exactly one per servo.
-// Safe by default: after begin() the outputs are held LOW (no pulses, the servos are limp) until writeUs().
+// Safe by default: after begin() the outputs are held LOW (no pulses) until writeUs(). Note: the 1501MGs on this
+// robot keep holding their last position without pulses (measured), so "released" means no signal, not limp.
 #pragma once
 #include <stdint.h>
 #include "driver/mcpwm_prelude.h"

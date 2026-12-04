@@ -43,6 +43,21 @@ void test_slew() {
   TEST_ASSERT_FLOAT_WITHIN(1e-6f, 0.55f, slew(0.5f, 0.55f, 0.1f));  // close enough: lands exactly
 }
 
+void test_deadband_comp() {
+  TEST_ASSERT_EQUAL_FLOAT(0, deadbandComp(0, 0.2f));
+  TEST_ASSERT_FLOAT_WITHIN(1e-6f, 0.28f, deadbandComp(0.1f, 0.2f));
+  // Below the ramp threshold (0.05) the output ramps from 0: continuous, no jump to +-minCmd.
+  TEST_ASSERT_FLOAT_WITHIN(1e-6f, 0.24f, deadbandComp(0.05f, 0.2f));
+  TEST_ASSERT_FLOAT_WITHIN(1e-6f, 0.24f, deadbandComp(0.0499999f, 0.2f));
+  TEST_ASSERT_FLOAT_WITHIN(1e-6f, 0.048f, deadbandComp(0.01f, 0.2f));
+  // Regression: jitter around zero (+0.01 / -0.01) used to become +-minCmd and shake the motor in place.
+  TEST_ASSERT_TRUE(fabsf(deadbandComp(0.01f, 0.25f) - deadbandComp(-0.01f, 0.25f)) < 0.12f);
+  TEST_ASSERT_FLOAT_WITHIN(1e-6f, -0.6f, deadbandComp(-0.5f, 0.2f));
+  TEST_ASSERT_FLOAT_WITHIN(1e-6f, 1.0f, deadbandComp(3, 0.2f));    // clamped
+  TEST_ASSERT_FLOAT_WITHIN(1e-6f, 0.1f, deadbandComp(0.1f, 0));    // minCmd 0 = unchanged
+  TEST_ASSERT_EQUAL_FLOAT(0, deadbandComp(NAN, 0.2f));
+}
+
 void test_encoder_math() {
   TEST_ASSERT_EQUAL_INT(44, countsPerMotorRev(11));
   TEST_ASSERT_EQUAL_INT32(10, countDelta(5, -5));
@@ -58,6 +73,7 @@ int main() {
   RUN_TEST(test_slow_decay);
   RUN_TEST(test_bridge_clamps_reverses_and_rejects_nan);
   RUN_TEST(test_slew);
+  RUN_TEST(test_deadband_comp);
   RUN_TEST(test_encoder_math);
   return UNITY_END();
 }

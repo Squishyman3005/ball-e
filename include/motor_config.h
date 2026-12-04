@@ -1,6 +1,6 @@
 // Drive motors: 3x GA25-370 gearmotor (12 V, 280 RPM output, 1:21.3) with hall quadrature encoders, each on a
 // DRV8871 H-bridge, controlled by the ESP32-S3. Seen from above the wheels sit 120 deg apart:
-//   Motor 1 = front (0 deg, 82 mm omni wheel), Motor 2 = 120 deg (back-right), Motor 3 = 240 deg (back-left).
+//   Motor 1 = front (0 deg, 80 mm omni wheel), Motor 2 = 120 deg (back-right), Motor 3 = 240 deg (back-left).
 //
 // Wiring, per motor (pins in the MOTORS table below):
 //   DRV8871 IN1 / IN2   -> the motor's in1 / in2 GPIOs
@@ -27,16 +27,16 @@ struct MotorDef {
 };
 
 constexpr int MOTOR_COUNT = 3;
-// GPIOs avoid the S3 boot pins (0, 3, 45, 46), USB (19/20), flash/PSRAM (26-37), UART0 (43/44), and the pins
-// reserved for the IMU (include/imu_pins.h: SDA 1, SCL 2, SDO 13, INT1 14) and battery sense (10).
-// 40-42 are JTAG pins, free because this board debugs over USB (GPIO39 is unused: on this board its output never
-// reached the driver, so M3 IN1 is on 48). Their reset-time pull state isn't
-// guaranteed, so a 10k pull-down from each DRV8871 IN pin to GND keeps every motor still while the S3 boots.
+// GPIOs stay clear of the strapping pins (0, 3, 45, 46: an encoder holding 46 high at reset blocked flashing),
+// USB (19/20), flash/PSRAM (26-37), UART0 (43/44), the IMU (include/imu_pins.h), the leg servos (robot_config.h)
+// and battery sense (10). Encoders on 39/41/42 are JTAG pins, free because this board debugs over USB.
+// GPIO47 as an output once failed to reach a driver on this board (likely a jumper); if M2 only drives one way,
+// check its IN2 wire first. 38 or 48 (board revision) also feeds the onboard RGB LED: harmless here.
 constexpr MotorDef MOTORS[MOTOR_COUNT] = {
   //  name       in1  in2  encA encB  motorRev  encRev  wheel mm
-  {"M1 front",   11,  12,   6,   7,   false,    true,   82},  // bench- and battery-tested
-  {"M2 120deg",   4,   5,  15,  17,   false,    true,   48},  // battery-tested; motorReverse still to be set for the ballbot convention
-  {"M3 240deg",  48,  40,  41,  42,   false,    true,   48},  // IN1: 39 (old S3) and 47 (new S3) never reached the driver; now on 48
+  {"M1 front",    5,   6,  42,  41,   false,    true,   80},
+  {"M2 120deg",  48,  47,  39,  38,   false,    true,   48},
+  {"M3 240deg",   8,   9,  17,  18,   false,    true,   48},
 };
 
 constexpr uint32_t MOTOR_PWM_HZ   = 20000;  // above hearing; DRV8871 is fine up to ~100 kHz
